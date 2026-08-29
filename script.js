@@ -152,10 +152,7 @@ const OPTIMIZABLE_IMAGE_HOSTS = new Set([
   "flagcdn.com",
   "upload.wikimedia.org",
 ]);
-const STREAMX_CANONICAL_HOST = "streamx-hd.com";
-const STREAMX_CANONICAL_ORIGIN = `https://${STREAMX_CANONICAL_HOST}`;
-const STREAMX_LEGACY_HOSTS = new Set(["stream-xhd.com", "www.stream-xhd.com"]);
-const WORLDCUP_GAMES_URL = "/.netlify/functions/worldcup-games";
+const STREAMX_DEFAULT_ORIGIN = "https://streamxhd.com";
 const PERU_TIME_ZONE = "America/Lima";
 const DEFAULT_ALLOW = "autoplay; encrypted-media; fullscreen; picture-in-picture";
 const EMBED_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-presentation allow-pointer-lock allow-orientation-lock allow-storage-access-by-user-activation";
@@ -165,13 +162,9 @@ const TOAST_HIDE_DELAY = 2400;
 const SCENE_TRANSITION_HOLD_MS = 380;
 const SCENE_TRANSITION_END_MS = 530;
 const SOURCE_NAVIGATION_COOLDOWN = 360;
-const WORLD_CUP_LIVE_REFRESH_INTERVAL = 30000;
-const WORLD_CUP_SOON_REFRESH_INTERVAL = 60000;
-const WORLD_CUP_IDLE_REFRESH_INTERVAL = 300000;
 const STREAMX_REFRESH_INTERVAL = 120000;
 const CHANNELS_REFRESH_INTERVAL = 600000;
 const CLIENT_FETCH_TIMEOUT_MS = 10000;
-const UPCOMING_LIVE_CHECK_WINDOW = 45 * 60000;
 const BILLBOARD_PREVIEW_TIMEOUT = 12000;
 const PLAYER_SOURCE_TIMEOUT = Math.max(
   1000,
@@ -259,14 +252,13 @@ let toastHideTimer = 0;
 let sceneTransitionTimer = 0;
 let sceneTransitionCleanupTimer = 0;
 let remoteDebugTimer = 0;
-let scoreRefreshTimer = 0;
 let streamxRefreshTimer = 0;
 let channelsRefreshTimer = 0;
 let lastSourceNavigationAt = 0;
 let searchTerm = "";
 let streamxEvents = [];
 let streamxChannelItems = [];
-let worldcupGames = [];
+let streamxOrigin = STREAMX_DEFAULT_ORIGIN;
 let sportsDbEvents = [];
 let participantProfiles = new Map();
 const imagePaletteCache = new Map();
@@ -275,11 +267,9 @@ const eventArtworkCache = new Map();
 const preloadedBillboardImages = new Set();
 let pagePaletteRequest = 0;
 let streamxLoading = false;
-let worldcupLoading = false;
 let sportsDbLoading = false;
 let streamxError = "";
 let channelsError = "";
-let worldcupError = "";
 let sportsDbError = "";
 let streamxDataLoading = false;
 let selectedAgendaDate = "";
@@ -288,7 +278,6 @@ let selectedAgendaSport = "all";
 let selectedAgendaView = "all";
 let favoriteEventKeys = loadFavoriteEventKeys();
 let countdownRefreshTimer = 0;
-let lastWorldcupLoadedAt = 0;
 let lastStreamxLoadedAt = 0;
 let lastChannelsLoadedAt = 0;
 let lastSportsDbLoadedAt = 0;
@@ -605,12 +594,11 @@ async function loadStreamxData(options = {}) {
     await Promise.allSettled([
       loadStreamxSchedule({ forceRefresh: options.forceRefresh }),
       loadStreamxChannels({ forceRefresh: options.forceRefresh }),
-      loadWorldcupGames({ forceRefresh: options.forceRefresh }),
     ]);
 
     focusTvHomeFirst();
 
-    if (options.announce && !streamxError && !channelsError && !worldcupError && !sportsDbError) {
+    if (options.announce && !streamxError && !channelsError && !sportsDbError) {
       showChannelToast({
         sourceName: "Agenda actualizada",
         name: "Agenda",
@@ -645,44 +633,6 @@ function getCollectionSignature(items) {
   ]));
 }
 
-async function loadWorldcupGames(options = {}) {
-  const showLoadingState = !worldcupGames.length;
-  let changed = false;
-  worldcupLoading = true;
-  worldcupError = "";
-  if (showLoadingState) renderAgenda();
-
-  try {
-    const nextGames = normalizeWorldcupGames(await fetchJson(WORLDCUP_GAMES_URL, {
-      forceRefresh: options.forceRefresh,
-    }));
-    changed = getCollectionSignature(nextGames) !== getCollectionSignature(worldcupGames);
-    worldcupGames = nextGames;
-    lastWorldcupLoadedAt = Date.now();
-  } catch (error) {
-    worldcupError = worldcupGames.length
-      ? "No se pudo actualizar el marcador World Cup. Se mantiene el ultimo dato disponible."
-      : "No se pudo cargar el marcador World Cup.";
-  }
-
-  worldcupLoading = false;
-  if (changed || showLoadingState) renderAgenda();
-
-  if (scoreRefreshTimer) {
-    scheduleWorldcupRefresh();
-  }
-
-  if (options.announce && !worldcupError) {
-    showChannelToast({
-      sourceName: "Marcador actualizado",
-      name: "World Cup API",
-      language: `${worldcupGames.length} partidos`,
-      quality: hasLiveWorldcupGame() ? "En vivo" : "Agenda",
-      sourceUrl: getCurrentSource(),
-    });
-  }
-}
-
 async function loadStreamxSchedule(options = {}) {
   const showLoadingState = !streamxEvents.length;
   let changed = false;
@@ -691,9 +641,11 @@ async function loadStreamxSchedule(options = {}) {
   if (showLoadingState) renderAgenda();
 
   try {
-    const nextEvents = normalizeStreamxEvents(await fetchJson(STREAMX_EVENTS_URL, {
+    const data = await fetchJson(STREAMX_EVENTS_URL, {
       forceRefresh: options.forceRefresh,
-    }));
+    });
+    updateStreamxOrigin(data?.streamxOrigin);
+    const nextEvents = normalizeStreamxEvents(data);
     changed = getCollectionSignature(nextEvents) !== getCollectionSignature(streamxEvents);
     streamxEvents = nextEvents;
     lastStreamxLoadedAt = Date.now();
@@ -731,9 +683,11 @@ async function loadStreamxSchedule(options = {}) {
 async function loadStreamxChannels(options = {}) {
   try {
     channelsError = "";
-    streamxChannelItems = normalizeStreamxChannels(await fetchJson(STREAMX_CHANNELS_URL, {
+    const data = await fetchJson(STREAMX_CHANNELS_URL, {
       forceRefresh: options.forceRefresh,
-    }));
+    });
+    updateStreamxOrigin(data?.streamxOrigin);
+    streamxChannelItems = normalizeStreamxChannels(data);
     lastChannelsLoadedAt = Date.now();
     renderChannels();
   } catch (error) {
@@ -958,28 +912,6 @@ function isWorldCupEvent(event, league) {
   return text.includes("mundial") || text.includes("copa del mundo") || text.includes("world cup");
 }
 
-function normalizeWorldcupGames(data) {
-  const games = Array.isArray(data) ? data : (data?.games || []);
-
-  return games.map((game) => {
-    const homeTeam = getWorldcupTeamName(game, "home");
-    const awayTeam = getWorldcupTeamName(game, "away");
-    const parsedDate = parseWorldcupDate(game);
-
-    return {
-      ...game,
-      id: String(game.id || game._id || toBase64Id(`${homeTeam}|${awayTeam}|${game.local_date || ""}`)),
-      title: homeTeam && awayTeam ? `${homeTeam} vs ${awayTeam}` : "Partido Mundial",
-      homeTeam,
-      awayTeam,
-      homeScore: parseScore(game.home_score),
-      awayScore: parseScore(game.away_score),
-      parsedDate,
-      matchKey: makeMatchKey(homeTeam, awayTeam),
-    };
-  }).filter((game) => game.homeTeam && game.awayTeam);
-}
-
 function normalizeSportsDbEvents(data) {
   const events = Array.isArray(data) ? data : (data?.events || []);
 
@@ -1008,16 +940,6 @@ function normalizeSportsDbEvents(data) {
   }).filter((event) => event.title);
 }
 
-function getWorldcupTeamName(game, side) {
-  const prefix = side === "home" ? "home" : "away";
-  return cleanText(game[`${prefix}_team_name_en`] || game[`${prefix}_team_label`] || game[`${prefix}Team`] || "");
-}
-
-function parseScore(value) {
-  const score = Number(value);
-  return Number.isFinite(score) ? score : 0;
-}
-
 function parseNullableScore(value) {
   if (value === null || value === undefined || value === "") {
     return null;
@@ -1037,32 +959,6 @@ function hasSportsDbScore(event) {
   }
 
   return event.homeScore !== null && event.awayScore !== null;
-}
-
-function parseWorldcupDate(game) {
-  const value = game.local_date || game.datetime || game.date;
-
-  if (!value) {
-    return null;
-  }
-
-  const text = String(value).trim();
-  const match = text.match(/^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})/);
-
-  if (!match) {
-    const fallback = new Date(text);
-    return Number.isNaN(fallback.getTime()) ? null : fallback;
-  }
-
-  return zonedTimeToDate(
-    Number(match[3]),
-    Number(match[1]),
-    Number(match[2]),
-    Number(match[4]),
-    Number(match[5]),
-    0,
-    PERU_TIME_ZONE
-  );
 }
 
 function parseSportsDbDate(event) {
@@ -1194,39 +1090,6 @@ function canonicalTeamName(value) {
   };
 
   return aliases[normalized] || normalized;
-}
-
-function findWorldcupGameForEvent(event) {
-  const eventHomeName = canonicalTeamName(event.homeTeam || "");
-  const eventAwayName = canonicalTeamName(event.awayTeam || "");
-  const key = eventHomeName && eventAwayName ? [eventHomeName, eventAwayName].sort().join("|") : "";
-
-  if (key) {
-    const direct = worldcupGames.find((game) => game.matchKey === key);
-
-    if (direct) {
-      return direct;
-    }
-  }
-
-  const eventDate = event.parsedDate || parseStreamxDate(event);
-
-  if (!eventDate || (!eventHomeName && !eventAwayName)) {
-    return null;
-  }
-
-  return worldcupGames.find((game) => {
-    if (!game.parsedDate) {
-      return false;
-    }
-
-    const minutes = Math.abs(game.parsedDate.getTime() - eventDate.getTime()) / 60000;
-    const gameHomeName = canonicalTeamName(game.homeTeam);
-    const gameAwayName = canonicalTeamName(game.awayTeam);
-    const sameSide = (eventHomeName && (gameHomeName.includes(eventHomeName) || eventHomeName.includes(gameHomeName)))
-      || (eventAwayName && (gameAwayName.includes(eventAwayName) || eventAwayName.includes(gameAwayName)));
-    return minutes <= 180 && sameSide;
-  }) || null;
 }
 
 function findSportsDbEventForEvent(event) {
@@ -1379,22 +1242,6 @@ function normalizeMatchTitle(value) {
     .trim();
 }
 
-function findStreamxEventForGame(game) {
-  return streamxEvents.find((event) => {
-    if (makeMatchKey(event.homeTeam || "", event.awayTeam || "") !== game.matchKey) {
-      return false;
-    }
-
-    const eventDate = event.parsedDate || parseStreamxDate(event);
-
-    if (!eventDate || !game.parsedDate) {
-      return true;
-    }
-
-    return Math.abs(eventDate.getTime() - game.parsedDate.getTime()) <= 180 * 60000;
-  }) || null;
-}
-
 function normalizeStreamxChannels(data) {
   const channels = Array.isArray(data) ? data : (data?.channels || data?.canales || []);
 
@@ -1431,7 +1278,7 @@ function normalizeStreamxEventServers(event) {
 }
 
 function buildStreamxLiveUrl(stream) {
-  return `${STREAMX_CANONICAL_ORIGIN}/live1.php?stream=${encodeURIComponent(stream)}`;
+  return `${streamxOrigin}/live1.php?stream=${encodeURIComponent(stream)}`;
 }
 
 function canonicalizeStreamxUrl(url) {
@@ -1445,9 +1292,9 @@ function canonicalizeStreamxUrl(url) {
     const parsed = new URL(value);
     const host = parsed.hostname.toLowerCase();
 
-    if (host === STREAMX_CANONICAL_HOST || host === `www.${STREAMX_CANONICAL_HOST}` || STREAMX_LEGACY_HOSTS.has(host)) {
+    if (/^streamx-?hd\.[a-z0-9.-]+$/.test(host.replace(/^www\./, ""))) {
       parsed.protocol = "https:";
-      parsed.hostname = STREAMX_CANONICAL_HOST;
+      parsed.host = new URL(streamxOrigin).host;
       return parsed.toString();
     }
   } catch (error) {
@@ -1455,6 +1302,19 @@ function canonicalizeStreamxUrl(url) {
   }
 
   return "";
+}
+
+function updateStreamxOrigin(value) {
+  try {
+    const parsed = new URL(value);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+
+    if (parsed.protocol === "https:" && /^streamx-?hd\.[a-z0-9.-]+$/.test(host)) {
+      streamxOrigin = parsed.origin;
+    }
+  } catch (error) {
+    // Keep the last verified origin supplied by the backend.
+  }
 }
 
 function extractStreamCode(url) {
@@ -1566,33 +1426,12 @@ function normalizeStreamxLanguage(item) {
 
 function buildStreamxAgendaEvents() {
   return streamxEvents
-    .map((event) => buildAgendaEvent(event, findWorldcupGameForEvent(event)))
+    .map((event) => buildAgendaEvent(event))
     .sort(sortAgendaEvents);
 }
 
 function buildWorldcupAgendaEvents(streamAgendaEvents = buildStreamxAgendaEvents()) {
-  const matchedGames = new Set();
-  const events = [];
-
-  streamAgendaEvents.forEach((event) => {
-    if (event.worldcupGame) {
-      matchedGames.add(event.worldcupGame.id);
-      events.push(event);
-      return;
-    }
-
-    if (isWorldCupEvent(event, { name: event.leagueName })) {
-      events.push(event);
-    }
-  });
-
-  worldcupGames.forEach((game) => {
-    if (!matchedGames.has(game.id)) {
-      events.push(buildAgendaEvent(findStreamxEventForGame(game), game));
-    }
-  });
-
-  return events.sort(sortAgendaEvents);
+  return streamAgendaEvents.filter((event) => isWorldCupEvent(event, { name: event.leagueName }));
 }
 
 function buildAgendaEvents() {
@@ -2486,13 +2325,13 @@ function renderAgenda() {
   updateHighlightsCard(agendaEvents.length ? agendaEvents : sourceAgendaEvents);
   dom.agendaCount.textContent = `${agendaEvents.length} evento${agendaEvents.length === 1 ? "" : "s"}`;
 
-  if ((streamxLoading || worldcupLoading) && !sourceAgendaEvents.length) {
+  if (streamxLoading && !sourceAgendaEvents.length) {
     setAgendaStatus("Cargando eventos…", false, true);
     renderAgendaSkeletons();
     return;
   }
 
-  if ((streamxError || worldcupError) && !sourceAgendaEvents.length) {
+  if (streamxError && !sourceAgendaEvents.length) {
     setAgendaStatus("No disponible por ahora.", true, true);
     return;
   }
@@ -2878,10 +2717,6 @@ function formatAgendaDate(event) {
     day: "2-digit",
     month: "short",
   }).format(date)} · Hora Peru`;
-}
-
-function hasLiveWorldcupGame() {
-  return worldcupGames.some((game) => getWorldcupGameStatus(game).key === "live");
 }
 
 function restoreTvHomeFocus(activeFocusKey) {
@@ -5102,54 +4937,14 @@ function handleRemoteAction(event, action) {
   return handlePlayerRemoteAction(event, action);
 }
 
-function hasSoonWorldcupGame() {
-  const now = Date.now();
-
-  return worldcupGames.some((game) => {
-    if (!game.parsedDate || getWorldcupGameStatus(game).key !== "upcoming") {
-      return false;
-    }
-
-    const startsIn = game.parsedDate.getTime() - now;
-    return startsIn > 0 && startsIn <= UPCOMING_LIVE_CHECK_WINDOW;
-  });
-}
-
-function getWorldcupRefreshInterval() {
-  if (hasLiveWorldcupGame()) {
-    return WORLD_CUP_LIVE_REFRESH_INTERVAL;
-  }
-
-  if (hasSoonWorldcupGame()) {
-    return WORLD_CUP_SOON_REFRESH_INTERVAL;
-  }
-
-  return WORLD_CUP_IDLE_REFRESH_INTERVAL;
-}
-
 function isDataStale(lastLoadedAt, maxAge) {
   return !lastLoadedAt || Date.now() - lastLoadedAt >= maxAge;
 }
 
-function scheduleWorldcupRefresh() {
-  window.clearTimeout(scoreRefreshTimer);
-
-  scoreRefreshTimer = window.setTimeout(async () => {
-    if (!document.hidden) {
-      await loadWorldcupGames();
-    }
-
-    scheduleWorldcupRefresh();
-  }, getWorldcupRefreshInterval());
-}
-
 function startAutoRefresh() {
-  window.clearTimeout(scoreRefreshTimer);
   window.clearInterval(streamxRefreshTimer);
   window.clearInterval(channelsRefreshTimer);
   window.clearInterval(countdownRefreshTimer);
-
-  scheduleWorldcupRefresh();
 
   streamxRefreshTimer = window.setInterval(() => {
     if (!document.hidden) {
@@ -5167,10 +4962,6 @@ function startAutoRefresh() {
 
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
-      if (isDataStale(lastWorldcupLoadedAt, getWorldcupRefreshInterval())) {
-        loadWorldcupGames();
-      }
-
       if (isDataStale(lastStreamxLoadedAt, STREAMX_REFRESH_INTERVAL)) {
         loadStreamxSchedule();
       }

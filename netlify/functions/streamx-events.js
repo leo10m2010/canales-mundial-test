@@ -1,4 +1,6 @@
-const SOURCE_URL = "https://streamx-hd.com/eventos.json";
+const { resolveStreamxOrigin } = require("./lib/streamx-domain");
+
+const SOURCE_PATH = "/eventos.json";
 const CACHE_MAX_AGE = 60;
 const STALE_WHILE_REVALIDATE = 300;
 const ERROR_CACHE_CONTROL = "no-store";
@@ -54,12 +56,13 @@ function isMemoryCacheFresh() {
   return cachedBody && Date.now() - cachedAt < MEMORY_TTL_MS;
 }
 
-async function fetchSource(timeoutMs) {
+async function fetchSource(timeoutMs, forceRefresh) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetch(SOURCE_URL, {
+    const sourceOrigin = await resolveStreamxOrigin({ forceRefresh });
+    const response = await fetch(`${sourceOrigin}${SOURCE_PATH}`, {
       signal: controller.signal,
       headers: {
         accept: "application/json,text/plain,*/*",
@@ -77,10 +80,14 @@ async function fetchSource(timeoutMs) {
 
     validateSourceBody(body);
 
-    cachedBody = body;
+    const data = JSON.parse(body);
+    data.streamxOrigin = sourceOrigin;
+    const responseBody = JSON.stringify(data);
+
+    cachedBody = responseBody;
     cachedAt = Date.now();
 
-    return { statusCode: 200, headers: makeHeaders({ "x-cache": "origin" }), body };
+    return { statusCode: 200, headers: makeHeaders({ "x-cache": "origin" }), body: responseBody };
   } finally {
     clearTimeout(timeout);
   }
@@ -114,7 +121,7 @@ exports.handler = async (event) => {
 
   try {
     const timeoutMs = cachedBody && !forceRefresh ? STALE_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
-    return await fetchSource(timeoutMs);
+    return await fetchSource(timeoutMs, forceRefresh);
   } catch (error) {
     if (cachedBody) {
       return {
