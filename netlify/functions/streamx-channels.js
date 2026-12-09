@@ -1,4 +1,4 @@
-const { resolveStreamxOrigin } = require("./lib/streamx-domain");
+const { fetchStreamxJson } = require("./lib/streamx-domain");
 
 const SOURCE_PATH = "/canales/canales.json";
 const CACHE_MAX_AGE = 300;
@@ -34,20 +34,6 @@ function makeErrorHeaders(extra = {}) {
   };
 }
 
-function validateSourceBody(body) {
-  try {
-    const data = JSON.parse(body);
-
-    if (!Array.isArray(data) && !Array.isArray(data?.channels) && !Array.isArray(data?.canales)) {
-      throw new Error("invalid_streamx_channels_schema");
-    }
-  } catch (error) {
-    const parseError = new Error("streamx_channels_invalid_json");
-    parseError.status = 502;
-    throw parseError;
-  }
-}
-
 function hasForceRefresh(event) {
   return Boolean(event.queryStringParameters?.v || event.queryStringParameters?.refresh);
 }
@@ -57,42 +43,19 @@ function isMemoryCacheFresh() {
 }
 
 async function fetchSource(timeoutMs, forceRefresh) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const { data, origin } = await fetchStreamxJson(SOURCE_PATH, {
+    timeoutMs,
+    forceRefresh,
+    isValid: (value) => Array.isArray(value) || Array.isArray(value?.channels) || Array.isArray(value?.canales),
+  });
+  const responseBody = JSON.stringify({
+    channels: Array.isArray(data) ? data : (Array.isArray(data.channels) ? data.channels : data.canales),
+    streamxOrigin: origin,
+  });
+  cachedBody = responseBody;
+  cachedAt = Date.now();
 
-  try {
-    const sourceOrigin = await resolveStreamxOrigin({ forceRefresh });
-    const response = await fetch(`${sourceOrigin}${SOURCE_PATH}`, {
-      signal: controller.signal,
-      headers: {
-        accept: "application/json,text/plain,*/*",
-        "user-agent": "Mozilla/5.0 PlayerEmbed/1.0",
-      },
-    });
-
-    const body = await response.text();
-
-    if (!response.ok) {
-      const error = new Error("streamx_channels_failed");
-      error.status = response.status;
-      throw error;
-    }
-
-    validateSourceBody(body);
-
-    const data = JSON.parse(body);
-    const responseBody = JSON.stringify({
-      channels: Array.isArray(data) ? data : (data.channels || data.canales || []),
-      streamxOrigin: sourceOrigin,
-    });
-
-    cachedBody = responseBody;
-    cachedAt = Date.now();
-
-    return { statusCode: 200, headers: makeHeaders({ "x-cache": "origin" }), body: responseBody };
-  } finally {
-    clearTimeout(timeout);
-  }
+  return { statusCode: 200, headers: makeHeaders({ "x-cache": "origin" }), body: responseBody };
 }
 
 exports.handler = async (event) => {
@@ -136,10 +99,11 @@ exports.handler = async (event) => {
       };
     }
 
+    const timedOut = error.name === "AbortError" || error.name === "TimeoutError";
     return {
-      statusCode: error.name === "AbortError" ? 504 : (error.status || 502),
+      statusCode: timedOut ? 504 : (error.status || 502),
       headers: makeErrorHeaders({ "x-cache": "miss" }),
-      body: JSON.stringify({ error: error.name === "AbortError" ? "streamx_channels_timeout" : "streamx_channels_unreachable" }),
+      body: JSON.stringify({ error: timedOut ? "streamx_channels_timeout" : "streamx_channels_unreachable" }),
     };
   }
 };

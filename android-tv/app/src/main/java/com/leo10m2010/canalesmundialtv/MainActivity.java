@@ -228,7 +228,7 @@ public class MainActivity extends Activity {
 
     private boolean isStreamXPlayer(Uri uri) {
         String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
-        return (host.equals("streamx-hd.com") || host.equals("www.streamx-hd.com"))
+        return host.matches("(?:www\\.)?streamx(?:-?hd\\.com|hd1\\.com|hd\\.(?:st|click))")
                 && "https".equalsIgnoreCase(uri.getScheme())
                 && "/live1.php".equalsIgnoreCase(uri.getPath());
     }

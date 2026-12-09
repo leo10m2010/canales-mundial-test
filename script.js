@@ -152,7 +152,8 @@ const OPTIMIZABLE_IMAGE_HOSTS = new Set([
   "flagcdn.com",
   "upload.wikimedia.org",
 ]);
-const STREAMX_DEFAULT_ORIGIN = "https://streamxhd.com";
+const STREAMX_DEFAULT_ORIGIN = "https://streamxhd1.com";
+const STREAMX_HOST_PATTERN = /^(?:www\.)?streamx-?hd\d*(?:\.[a-z0-9-]+)+$/;
 const PERU_TIME_ZONE = "America/Lima";
 const DEFAULT_ALLOW = "autoplay; encrypted-media; fullscreen; picture-in-picture";
 const EMBED_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-presentation allow-pointer-lock allow-orientation-lock allow-storage-access-by-user-activation";
@@ -258,7 +259,8 @@ let lastSourceNavigationAt = 0;
 let searchTerm = "";
 let streamxEvents = [];
 let streamxChannelItems = [];
-let streamxOrigin = STREAMX_DEFAULT_ORIGIN;
+let streamxScheduleOrigin = STREAMX_DEFAULT_ORIGIN;
+let streamxChannelsOrigin = "";
 let sportsDbEvents = [];
 let participantProfiles = new Map();
 const imagePaletteCache = new Map();
@@ -644,7 +646,7 @@ async function loadStreamxSchedule(options = {}) {
     const data = await fetchJson(STREAMX_EVENTS_URL, {
       forceRefresh: options.forceRefresh,
     });
-    updateStreamxOrigin(data?.streamxOrigin);
+    streamxScheduleOrigin = getStreamxOrigin(data?.streamxOrigin) || streamxScheduleOrigin;
     const nextEvents = normalizeStreamxEvents(data);
     changed = getCollectionSignature(nextEvents) !== getCollectionSignature(streamxEvents);
     streamxEvents = nextEvents;
@@ -686,7 +688,7 @@ async function loadStreamxChannels(options = {}) {
     const data = await fetchJson(STREAMX_CHANNELS_URL, {
       forceRefresh: options.forceRefresh,
     });
-    updateStreamxOrigin(data?.streamxOrigin);
+    streamxChannelsOrigin = getStreamxOrigin(data?.streamxOrigin) || streamxChannelsOrigin;
     streamxChannelItems = normalizeStreamxChannels(data);
     lastChannelsLoadedAt = Date.now();
     renderChannels();
@@ -1245,11 +1247,14 @@ function normalizeMatchTitle(value) {
 function normalizeStreamxChannels(data) {
   const channels = Array.isArray(data) ? data : (data?.channels || data?.canales || []);
 
+  const origin = streamxChannelsOrigin || streamxScheduleOrigin;
   return channels
     .filter((channel) => channel && channel.active !== false && channel.status !== "off")
     .map((channel, index) => {
       const stream = cleanText(channel.stream || channel.codigo || channel.code || channel.id || extractStreamCode(channel.url));
-      const url = stream ? buildStreamxLiveUrl(stream) : canonicalizeStreamxUrl(channel.url);
+      const url = stream
+        ? `${origin}/live1.php?stream=${encodeURIComponent(stream)}`
+        : canonicalizeStreamxUrl(channel.url, origin);
       const name = cleanText(channel.name || channel.nombre || channel.title || `Canal ${index + 1}`);
       const stableKey = stream || extractStreamCode(url) || url || name || String(index);
 
@@ -1273,48 +1278,36 @@ function normalizeStreamxEventServers(event) {
 
   return servers
     .filter((server) => server && server.active !== false && server.url)
-    .map((server) => ({ ...server, url: canonicalizeStreamxUrl(server.url) }))
+    .map((server) => ({ ...server, url: canonicalizeStreamxUrl(server.url, streamxScheduleOrigin) }))
     .filter((server) => server.url);
 }
 
-function buildStreamxLiveUrl(stream) {
-  return `${streamxOrigin}/live1.php?stream=${encodeURIComponent(stream)}`;
-}
-
-function canonicalizeStreamxUrl(url) {
+function canonicalizeStreamxUrl(url, origin = streamxChannelsOrigin || streamxScheduleOrigin) {
   const value = cleanText(url);
-
-  if (!value) {
-    return "";
-  }
+  if (!value) return "";
 
   try {
     const parsed = new URL(value);
-    const host = parsed.hostname.toLowerCase();
-
-    if (/^streamx-?hd\.[a-z0-9.-]+$/.test(host.replace(/^www\./, ""))) {
-      parsed.protocol = "https:";
-      parsed.host = new URL(streamxOrigin).host;
-      return parsed.toString();
+    if (STREAMX_HOST_PATTERN.test(parsed.hostname) && ["http:", "https:"].includes(parsed.protocol)) {
+      return `${origin}${parsed.pathname}${parsed.search}${parsed.hash}`;
     }
   } catch (error) {
     return "";
   }
-
   return "";
 }
 
-function updateStreamxOrigin(value) {
+function getStreamxOrigin(value) {
   try {
     const parsed = new URL(value);
-    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
-
-    if (parsed.protocol === "https:" && /^streamx-?hd\.[a-z0-9.-]+$/.test(host)) {
-      streamxOrigin = parsed.origin;
+    if (parsed.protocol === "https:" && !parsed.port && !parsed.username && !parsed.password
+      && STREAMX_HOST_PATTERN.test(parsed.hostname)) {
+      return parsed.origin;
     }
   } catch (error) {
-    // Keep the last verified origin supplied by the backend.
+    return "";
   }
+  return "";
 }
 
 function extractStreamCode(url) {
@@ -2779,26 +2772,17 @@ function getEventServerItems(event) {
 
   return servers
     .filter((server) => server && server.active !== false && server.url)
-    .map((server, index) => {
-      const sourceUrl = canonicalizeStreamxUrl(server.url);
-
-      if (!sourceUrl) {
-        return null;
-      }
-
-      return {
-        sourceName: cleanText(server.name || "Servidor"),
-        sourceUrl,
-        sourceKey: `streamx-event:${event.id}:${index}`,
-        name: event.title || "Evento",
-        language: normalizeStreamxLanguage(server),
-        country: "world",
-        quality: cleanText(server.quality || "HD"),
-        type: "StreamX-HD",
-        category: STREAMX_EVENT_CATEGORY,
-      };
-    })
-    .filter(Boolean);
+    .map((server, index) => ({
+      sourceName: cleanText(server.name || "Servidor"),
+      sourceUrl: server.url,
+      sourceKey: `streamx-event:${event.id}:${index}`,
+      name: event.title || "Evento",
+      language: normalizeStreamxLanguage(server),
+      country: "world",
+      quality: cleanText(server.quality || "HD"),
+      type: "StreamX-HD",
+      category: STREAMX_EVENT_CATEGORY,
+    }));
 }
 
 function getStreamxStatus(event) {
@@ -3645,7 +3629,7 @@ function getLiveEventForChannel(item) {
     return null;
   }
 
-  const sourceUrl = canonicalizeStreamxUrl(item.sourceUrl);
+  const sourceUrl = canonicalizeStreamxUrl(item.sourceUrl, streamxScheduleOrigin);
   const streamCode = extractStreamCode(sourceUrl);
 
   return streamxEvents.find((event) => {
@@ -3653,7 +3637,7 @@ function getLiveEventForChannel(item) {
       return false;
     }
 
-    return normalizeStreamxEventServers(event).some((server) => {
+    return event.servers.some((server) => {
       const serverCode = extractStreamCode(server.url);
       return server.url === sourceUrl || Boolean(streamCode && serverCode === streamCode);
     });

@@ -1,4 +1,4 @@
-const { resolveStreamxOrigin } = require("./lib/streamx-domain");
+const { fetchStreamxJson } = require("./lib/streamx-domain");
 
 const SOURCE_PATH = "/eventos.json";
 const CACHE_MAX_AGE = 60;
@@ -34,20 +34,6 @@ function makeErrorHeaders(extra = {}) {
   };
 }
 
-function validateSourceBody(body) {
-  try {
-    const data = JSON.parse(body);
-
-    if (!data || !Array.isArray(data.sports)) {
-      throw new Error("invalid_streamx_events_schema");
-    }
-  } catch (error) {
-    const parseError = new Error("streamx_events_invalid_json");
-    parseError.status = 502;
-    throw parseError;
-  }
-}
-
 function hasForceRefresh(event) {
   return Boolean(event.queryStringParameters?.v || event.queryStringParameters?.refresh);
 }
@@ -57,40 +43,16 @@ function isMemoryCacheFresh() {
 }
 
 async function fetchSource(timeoutMs, forceRefresh) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const { data, origin } = await fetchStreamxJson(SOURCE_PATH, {
+    timeoutMs,
+    forceRefresh,
+    isValid: (value) => Array.isArray(value?.sports),
+  });
+  const responseBody = JSON.stringify({ ...data, streamxOrigin: origin });
+  cachedBody = responseBody;
+  cachedAt = Date.now();
 
-  try {
-    const sourceOrigin = await resolveStreamxOrigin({ forceRefresh });
-    const response = await fetch(`${sourceOrigin}${SOURCE_PATH}`, {
-      signal: controller.signal,
-      headers: {
-        accept: "application/json,text/plain,*/*",
-        "user-agent": "Mozilla/5.0 PlayerEmbed/1.0",
-      },
-    });
-
-    const body = await response.text();
-
-    if (!response.ok) {
-      const error = new Error("streamx_events_failed");
-      error.status = response.status;
-      throw error;
-    }
-
-    validateSourceBody(body);
-
-    const data = JSON.parse(body);
-    data.streamxOrigin = sourceOrigin;
-    const responseBody = JSON.stringify(data);
-
-    cachedBody = responseBody;
-    cachedAt = Date.now();
-
-    return { statusCode: 200, headers: makeHeaders({ "x-cache": "origin" }), body: responseBody };
-  } finally {
-    clearTimeout(timeout);
-  }
+  return { statusCode: 200, headers: makeHeaders({ "x-cache": "origin" }), body: responseBody };
 }
 
 exports.handler = async (event) => {
@@ -134,10 +96,11 @@ exports.handler = async (event) => {
       };
     }
 
+    const timedOut = error.name === "AbortError" || error.name === "TimeoutError";
     return {
-      statusCode: error.name === "AbortError" ? 504 : (error.status || 502),
+      statusCode: timedOut ? 504 : (error.status || 502),
       headers: makeErrorHeaders({ "x-cache": "miss" }),
-      body: JSON.stringify({ error: error.name === "AbortError" ? "streamx_events_timeout" : "streamx_events_unreachable" }),
+      body: JSON.stringify({ error: timedOut ? "streamx_events_timeout" : "streamx_events_unreachable" }),
     };
   }
 };
