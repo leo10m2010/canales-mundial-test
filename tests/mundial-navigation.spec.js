@@ -33,7 +33,7 @@ test("keeps the agenda and real logo URLs while navigating, searching and openin
     if (url.pathname.endsWith("/streamx-channels")) {
       return route.fulfill({ json: { streamxOrigin: source, channels: [
         { id: "deportes", name: "Deportes Lima", category: "Deportes", logo: `${logos}?canal=deportes` },
-        { id: "noticias", name: "Noticias", category: "Noticias", logo: `${logos}?canal=noticias` },
+        { id: "noticias", name: "Noticias", category: "Noticias", logo: new URL("/missing-channel-logo.webp", url).href },
       ] } });
     }
     return route.fulfill({ json: {} });
@@ -52,9 +52,13 @@ test("keeps the agenda and real logo URLs while navigating, searching and openin
 
   await nav.getByRole("button", { name: "Canales" }).click();
   await expect(page.locator("#presetGroups .mundial-channel")).toHaveCount(2);
+  const news = page.locator("#presetGroups").getByRole("button", { name: /Noticias/ });
+  await expect(news.locator(".mundial-channel-logo")).toHaveCount(0);
+  await expect(news.locator(".mundial-channel-placeholder svg")).toBeVisible();
   await page.getByRole("group", { name: "Filtrar canales" }).getByRole("button", { name: "Deportes" }).click();
   await expect(page.locator("#presetGroups .mundial-channel")).toHaveCount(1);
   await expect(page.locator("#presetGroups img")).toHaveAttribute("src", /canal=deportes$/);
+  await expect(page.locator("#presetGroups .mundial-channel-placeholder")).toBeHidden();
 
   await page.getByRole("button", { name: "Buscar", exact: true }).click();
   await page.locator("#globalSearch").fill("lima");

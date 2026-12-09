@@ -44,8 +44,10 @@ El embed manual acepta URLs directas o iframes con `src`.
 - Canales por evento: dominio StreamX-HD activo + `/eventos.json`.
 - Canales 24/7: dominio StreamX-HD activo + `/canales/canales.json`.
 - Fútbol Libre complementa la misma agenda y la misma biblioteca. Las coincidencias conservan la ficha y las señales de StreamX-HD y muestran ambos proveedores de datos.
-- El adaptador de Fútbol Libre toma los horarios del JSON que usa el sitio, en hora peruana, y el catálogo de los datos estructurados de su portada. Mantiene cachés independientes para ambas consultas y prueba `futbollibreya.pe` si falla el catálogo principal.
-- Las entradas exclusivas de Fútbol Libre se muestran como información. El adaptador sólo devuelve nombres, deportes, competiciones y horarios. Para añadir señales de otro proveedor se requiere permiso del titular para integrarlas al reproductor.
+- El adaptador de Fútbol Libre toma los horarios del JSON que usa el sitio, en hora peruana, y el catálogo de los datos estructurados de su portada. La agenda se actualiza cada 60 segundos y usa los últimos datos válidos ante errores. Si falla el catálogo principal, prueba `futbollibreya.pe`.
+- Los detalles del evento muestran los nombres e idiomas anunciados en Agenda18 como información, sin usar los embeds del feed como señales.
+- Las entradas exclusivas de Fútbol Libre se muestran como información. El adaptador incluye los logos públicos del catálogo. Para incorporar sus señales hace falta un reproductor compatible con Mundial+ y autorización del titular.
+- La biblioteca conserva el logo del proveedor cuando está disponible y complementa los canales con imágenes del [índice de logos de IPTV-org](https://github.com/iptv-org/api#logos). Los canales sin imagen usan un icono de pantalla.
 - Marcadores adicionales: `thesportsdb.com/api/v1/json/123/eventsday.php`.
 - Puedes definir `THESPORTSDB_API_KEY` en Netlify; si no existe se usa la key publica `123`.
 - Servidores de agenda: se actualizan cada 2 minutos.
@@ -71,6 +73,8 @@ El embed manual acepta URLs directas o iframes con `src`.
 - `ChannelUp`/`ChannelDown`: siguiente/anterior fuente cuando el control lo soporta.
 
 En modo TV, la navegacion usa foco espacial: las flechas saltan al boton visualmente mas cercano en esa direccion.
+
+En pantalla completa y en Android TV, la barra se oculta tras unos segundos de inactividad. Mueve el mouse al borde inferior, toca ese borde o pulsa `OK` en el mando para volver a mostrarla.
 
 ## Pruebas
 

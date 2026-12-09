@@ -313,6 +313,7 @@ public class MainActivity extends Activity {
                 "var player=document.getElementById('player');var androidIdleTimer=0;" +
                 "window.__androidTvShowControls=function(keepOpen){if(!player||player.hidden)return;" +
                 "clearTimeout(androidIdleTimer);player.classList.remove('android-controls-hidden');" +
+                "if(typeof shouldAutoHideControls==='function'){revealControls();return;}" +
                 "if(!keepOpen)androidIdleTimer=setTimeout(function(){" +
                 "var switcher=document.getElementById('channelSwitcher');" +
                 "if(!player.classList.contains('android-toolbar-open')&&!(switcher&&switcher.classList.contains('is-open')))player.classList.add('android-controls-hidden');" +
@@ -548,7 +549,15 @@ public class MainActivity extends Activity {
     private void toggleToolbarNavigation() {
         if (destroyed || webView == null) return;
         if (toolbarNavigationActive) {
-            exitToolbarNavigation();
+            webView.evaluateJavascript("document.getElementById('player')?.classList.contains('android-toolbar-open')", value -> {
+                if (destroyed || webView == null) return;
+                if ("true".equals(value)) {
+                    exitToolbarNavigation();
+                } else {
+                    toolbarNavigationActive = false;
+                    toggleToolbarNavigation();
+                }
+            });
             return;
         }
         toolbarNavigationActive = true;
@@ -576,7 +585,15 @@ public class MainActivity extends Activity {
             return;
         }
         if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_MENU) {
-            exitToolbarNavigation();
+            webView.evaluateJavascript("document.getElementById('player')?.classList.contains('android-toolbar-open')", value -> {
+                if (destroyed || webView == null) return;
+                if ("true".equals(value)) {
+                    exitToolbarNavigation();
+                } else {
+                    toolbarNavigationActive = false;
+                    handleBack();
+                }
+            });
             return;
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
@@ -584,9 +601,10 @@ public class MainActivity extends Activity {
             int direction = keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
             String script = "(function(){if(typeof revealControls==='function')revealControls();" +
                     "if(typeof __androidTvShowControls==='function')__androidTvShowControls(true);" +
+                    "document.getElementById('player')?.classList.add('android-toolbar-open');" +
                     "var buttons=Array.from(document.querySelectorAll('.toolbar .icon-button:not([hidden])')).filter(function(button){return button.offsetWidth&&button.offsetHeight;});" +
                     "if(!buttons.length)return;var current=document.querySelector('.toolbar .icon-button.android-focused');var index=buttons.indexOf(current);" +
-                    "index=(Math.max(index,0)+(" + direction + ")+buttons.length)%buttons.length;" +
+                    "index=index<0?0:(index+(" + direction + ")+buttons.length)%buttons.length;" +
                     "buttons.forEach(function(button){button.classList.remove('android-focused');});buttons[index].classList.add('android-focused');buttons[index].focus({preventScroll:true});})()";
             webView.evaluateJavascript(script, null);
             return;
@@ -601,8 +619,11 @@ public class MainActivity extends Activity {
             webView.evaluateJavascript(script, value -> {
                 if (destroyed || webView == null) return;
                 String id = value == null ? "" : value.replace("\"", "");
-                boolean closesToolbar = id.isEmpty() || id.equals("false")
-                        || id.equals("channelsButton") || id.equals("splitButton")
+                if (id.isEmpty() || id.equals("false")) {
+                    openToolbarFromCenter();
+                    return;
+                }
+                boolean closesToolbar = id.equals("channelsButton") || id.equals("splitButton")
                         || id.equals("closeButton");
                 if (closesToolbar) {
                     webView.evaluateJavascript("if(typeof __androidTvCloseToolbar==='function')__androidTvCloseToolbar();", null);

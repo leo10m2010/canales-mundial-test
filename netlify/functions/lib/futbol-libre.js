@@ -1,5 +1,6 @@
 const SITES = ["https://futbollibreshoy.pe/", "https://futbollibreya.pe/"];
 const AGENDA_URL = "https://agenda18.com/agenda.json";
+const LOGO_ORIGIN = "https://img.agenda18.com";
 const PERU_OFFSET = "-05:00";
 const TIMEOUT_MS = 3000;
 
@@ -13,6 +14,33 @@ function parseJson(value) {
   } catch {
     return null;
   }
+}
+
+function publicImageUrl(value) {
+  const source = text(value);
+  if (!source) return "";
+  try {
+    const image = new URL(source, LOGO_ORIGIN);
+    if (image.origin === LOGO_ORIGIN && !image.username && !image.password
+      && /^\/uploads\/[\w.-]+\.(?:webp|png|gif|jpe?g|svg|avif)$/i.test(image.pathname)) {
+      return image.origin + image.pathname;
+    }
+  } catch {
+    // A malformed image does not invalidate its event or channel.
+  }
+  return "";
+}
+
+function normalizeChannelOptions(embeds) {
+  if (!Array.isArray(embeds)) return [];
+  const options = new Map();
+  for (const entry of embeds) {
+    const { embed_name: name, idioma: language } = entry?.attributes || {};
+    const label = text(name);
+    const id = Number.isSafeInteger(entry?.id) ? String(entry.id) : text(entry?.id);
+    if (id && label) options.set(id, { id, name: label, language: text(language) });
+  }
+  return [...options.values()];
 }
 
 function toStartTime(day, time) {
@@ -41,31 +69,50 @@ function normalizeAgenda(payload) {
 
     const separator = description.indexOf(": ");
     const title = separator < 0 ? description : description.slice(separator + 2);
+    const region = data.country?.data?.attributes;
     if (!title) continue;
     events.set(String(id), {
       id: String(id),
       title,
-      league: separator < 0 ? "" : description.slice(0, separator),
+      league: separator < 0 ? text(region?.name) : description.slice(0, separator),
       sport: text(data.deportes),
       startsAt,
+      featured: data.destacado === true,
+      image: publicImageUrl(region?.image?.data?.attributes?.url),
+      channelOptions: normalizeChannelOptions(data.embeds?.data),
     });
   }
   if (items.length && !events.size) throw new Error("futbol_libre_invalid_events");
   return [...events.values()];
 }
 
-function channelFromPath(value, name, pageUrl) {
+function channelSlug(value, pageUrl) {
   try {
     const url = new URL(value, pageUrl);
     const slug = url.pathname.match(/^\/en-vivo\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/i)?.[1];
-    const label = text(name);
-    if (url.origin === new URL(pageUrl).origin && slug && label) {
-      return { id: slug.toLowerCase(), name: label };
-    }
+    if (url.origin === new URL(pageUrl).origin) return slug?.toLowerCase() || "";
   } catch {
     // A malformed entry should not discard the rest of the catalog.
   }
-  return null;
+  return "";
+}
+
+function channelFromPath(value, name, pageUrl) {
+  const id = channelSlug(value, pageUrl);
+  const label = text(name);
+  return id && label ? { id, name: label } : null;
+}
+
+function addCatalogLogos(html, pageUrl, channels) {
+  for (const [, attributes, body] of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi)) {
+    const href = attributes.match(/\shref\s*=\s*["']([^"']+)["']/i)?.[1];
+    const entry = channels.get(channelSlug(href, pageUrl));
+    if (!entry || entry.logo) continue;
+
+    const src = body.match(/<img\b[^>]*\ssrc\s*=\s*["']([^"']+)["']/i)?.[1];
+    const logo = publicImageUrl(src);
+    if (logo) entry.logo = logo;
+  }
 }
 
 function parseCatalog(html, pageUrl) {
@@ -94,6 +141,7 @@ function parseCatalog(html, pageUrl) {
   }
   const channels = new Map([...structured, ...configured]);
   if (!channels.size) throw new Error("futbol_libre_catalog_not_found");
+  addCatalogLogos(html, pageUrl, channels);
   return [...channels.values()];
 }
 
@@ -109,6 +157,9 @@ async function fetchPublicData(url, accept) {
 
 async function fetchAgenda() {
   const response = await fetchPublicData(AGENDA_URL, "application/json");
+  if (!/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get("content-type") || "")) {
+    throw new Error("futbol_libre_invalid_content_type");
+  }
   return normalizeAgenda(await response.json());
 }
 

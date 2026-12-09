@@ -61,6 +61,54 @@ test("a timed-out source fails over once to the next source", async ({ page }) =
   expect(errors).toEqual([]);
 });
 
+test("player controls hide after inactivity and wake on pointer or remote input", async ({ page }, testInfo) => {
+  const tv = testInfo.project.name === "tv";
+  await preparePage(page, tv ? "?mode=tv" : "?mode=pc");
+  await page.evaluate((android) => {
+    if (android) document.body.classList.add("android-tv-app");
+    openItem({
+      sourceName: "Servidor", sourceUrl: window.location.origin + "/tests/fixture-player.html",
+      sourceKey: "toolbar", name: "Prueba", type: "Web",
+    }, { keepFullscreen: android });
+  }, tv);
+  await expect(page.locator("#playerStage iframe")).toHaveClass(/is-ready/);
+  await page.clock.install();
+  const toolbar = page.locator(".mundial-toolbar");
+  if (tv) {
+    await page.evaluate(() => {
+      document.querySelector("#player").classList.add("android-toolbar-open");
+      document.querySelector("#channelsButton").classList.add("android-focused");
+      focusPlayerToolbar();
+    });
+  } else {
+    await page.getByRole("button", { name: "Pantalla completa", exact: true }).click();
+    await expect(page.locator("#player")).toHaveClass(/is-fullscreen/);
+  }
+
+  await page.clock.fastForward(3000);
+  await expect(toolbar).toBeHidden();
+  await expect(page.locator("#player")).not.toHaveClass(/android-toolbar-open/);
+
+  if (tv) {
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#channelsButton")).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator("#splitButton")).toBeFocused();
+  } else {
+    const viewport = page.viewportSize();
+    if (testInfo.project.name === "mobile") await page.touchscreen.tap(100, viewport.height - 8);
+    else await page.mouse.move(100, viewport.height - 8);
+  }
+  await expect(toolbar).toBeVisible();
+  await page.getByRole("button", { name: "Opciones" }).click();
+  await page.clock.fastForward(3000);
+  await expect(toolbar).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#playerOptions")).toBeHidden();
+  await page.clock.fastForward(3000);
+  await expect(toolbar).toBeHidden();
+});
+
 test("all failed sources stop on a recoverable error", async ({ page }) => {
   const errors = await preparePage(page, "?mode=pc&sourceTimeout=1000");
   await page.evaluate(() => {

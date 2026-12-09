@@ -33,6 +33,7 @@ const SELECTORS = {
   eventDetail: "#eventDetail",
   playerOptionsButton: "#playerOptionsButton",
   playerOptions: "#playerOptions",
+  playerToolbar: ".mundial-toolbar",
   presetGroups: "#presetGroups",
   channelSwitcher: "#channelSwitcher",
   channelCount: "#channelCount",
@@ -179,6 +180,7 @@ const SCENE_TRANSITION_HOLD_MS = 380;
 const SCENE_TRANSITION_END_MS = 530;
 const SOURCE_NAVIGATION_COOLDOWN = 360;
 const STREAMX_REFRESH_INTERVAL = 120000;
+const FUTBOL_LIBRE_REFRESH_INTERVAL = 60000;
 const CHANNELS_REFRESH_INTERVAL = 600000;
 const CLIENT_FETCH_TIMEOUT_MS = 10000;
 const PLAYER_SOURCE_TIMEOUT = Math.max(
@@ -268,6 +270,7 @@ let sceneTransitionTimer = 0;
 let sceneTransitionCleanupTimer = 0;
 let remoteDebugTimer = 0;
 let streamxRefreshTimer = 0;
+let futbolLibreRefreshTimer = 0;
 let channelsRefreshTimer = 0;
 let lastSourceNavigationAt = 0;
 let searchTerm = "";
@@ -587,6 +590,7 @@ function getCatalogItems() {
     if (previous) {
       if (!previous.sources.some((source) => source.sourceUrl === item.sourceUrl)) previous.sources.push(item);
       if (item.type && !previous.providers.includes(item.type)) previous.providers.push(item.type);
+      previous.logo ||= item.logo;
     } else {
       catalog.set(key, { ...item, sources: [item], providers: [item.type].filter(Boolean) });
     }
@@ -597,8 +601,9 @@ function getCatalogItems() {
     const previous = catalog.get(key);
     if (previous) {
       if (!previous.providers.includes(FUTBOL_LIBRE_PROVIDER)) previous.providers.push(FUTBOL_LIBRE_PROVIDER);
+      previous.logo ||= channel.logo;
     } else {
-      catalog.set(key, { name: channel.name, genre: "Deportes", providers: [FUTBOL_LIBRE_PROVIDER] });
+      catalog.set(key, { name: channel.name, logo: channel.logo, genre: "Deportes", providers: [FUTBOL_LIBRE_PROVIDER] });
     }
   }
   return [...catalog.values()];
@@ -617,6 +622,7 @@ function normalizeFutbolLibreEvent(record) {
     || getSportKey(record.sport);
   const sportName = DEFAULT_AGENDA_SPORTS.find((sport) => sport.key === sportKey)?.label
     || cleanText(record.sport);
+  const channels = Array.isArray(record.channelOptions) ? record.channelOptions : [];
   return {
     id: "futbol-libre:" + id,
     title,
@@ -624,6 +630,11 @@ function normalizeFutbolLibreEvent(record) {
     sportKey,
     sportName,
     parsedDate,
+    featured: record.featured === true,
+    image: firstImageUrl(record.image),
+    channelOptions: channels.map((option) => ({
+      name: cleanText(option?.name), language: cleanText(option?.language),
+    })).filter(({ name }) => name),
     ...parseTeamsFromTitle(title),
     metadataOnly: true,
     providers: [FUTBOL_LIBRE_PROVIDER],
@@ -668,6 +679,10 @@ function mergeFutbolLibreEvents() {
     const existing = events[index];
     events[index] = {
       ...existing,
+      featured: existing.featured || event.featured,
+      image: firstImageUrl(existing.image, event.image),
+      channelOptions: [...(existing.channelOptions || []), ...event.channelOptions].filter((option, index, all) =>
+        all.findIndex((entry) => entry.name === option.name && entry.language === option.language) === index),
       providers: [...new Set([...existing.providers, FUTBOL_LIBRE_PROVIDER])],
       alternateIds: [...(existing.alternateIds || []), event.id],
     };
@@ -677,7 +692,7 @@ function mergeFutbolLibreEvents() {
 
 function loadFutbolLibreMetadata(options = {}) {
   if (pendingFutbolLibre) return pendingFutbolLibre;
-  if (!options.forceRefresh && !isDataStale(lastFutbolLibreAttemptAt, STREAMX_REFRESH_INTERVAL)) return;
+  if (!options.forceRefresh && !isDataStale(lastFutbolLibreAttemptAt, FUTBOL_LIBRE_REFRESH_INTERVAL)) return;
 
   lastFutbolLibreAttemptAt = Date.now();
   pendingFutbolLibre = fetchJson(FUTBOL_LIBRE_URL, options).then((data) => {
@@ -692,7 +707,10 @@ function loadFutbolLibreMetadata(options = {}) {
     }
 
     if (Array.isArray(data?.channels)) {
-      const channels = data.channels.map((item) => ({ name: cleanText(item?.name) })).filter((item) => item.name);
+      const channels = data.channels.map((item) => ({
+        name: cleanText(item?.name),
+        logo: firstImageUrl(item?.logo),
+      })).filter((item) => item.name);
       if (JSON.stringify(channels) !== JSON.stringify(futbolLibreChannels)) {
         futbolLibreChannels = channels;
         renderChannels();
@@ -2131,6 +2149,7 @@ function pickFeaturedAgendaEvent(events) {
   return pool.find((event) => isWorldcup(event) && statusOf(event) === "live")
     || pool.find((event) => statusOf(event) === "live")
     || pool.find((event) => isWorldcup(event) && startsWithinWorldcupWindow(event))
+    || pool.find((event) => event.featured && statusOf(event) === "upcoming")
     || pool.find((event) => statusOf(event) === "upcoming")
     || pool[0];
 }
@@ -2605,6 +2624,11 @@ function createEventSummary(event, status) {
     );
     for (const provider of event.providers || []) sourceMeta.append(createElement("span", "", provider));
     summary.append(sourceMeta);
+  }
+
+  if (event.channelOptions?.length) {
+    const label = event.channelOptions.length === 1 ? "1 canal anunciado" : event.channelOptions.length + " canales anunciados";
+    summary.append(createElement("p", "mundial-provider-note", label));
   }
 
   const credits = [event.homeProfile, event.awayProfile].filter((profile, index, profiles) => (
@@ -3739,6 +3763,13 @@ function createChannelButton(item, playlist = null, playlistTitle = "", showLive
     meta.append(createElement("span", "pill", label));
   });
 
+  if (item.category !== STREAMX_EVENT_CATEGORY) {
+    const channelKey = getChannelIdentity(item.name);
+    if (channelKey && futbolLibreChannels.some((channel) => getChannelIdentity(channel.name) === channelKey)) {
+      meta.append(createElement("span", "pill", `Catálogo: ${FUTBOL_LIBRE_PROVIDER}`));
+    }
+  }
+
   if (item.sourceName !== item.name) {
     meta.append(createElement("span", "pill", item.name));
   }
@@ -3978,6 +4009,8 @@ function toggleChannelSwitcher(force, options = {}) {
   } else if (!isOpen && activeElement instanceof HTMLElement && dom.channelSwitcher.contains(activeElement)) {
     dom.channelsButton.focus({ preventScroll: true });
   }
+
+  if (isOpen !== wasOpen) revealControls();
 
   return isOpen;
 }
@@ -4324,27 +4357,35 @@ function syncFullscreenButton() {
   dom.fullscreenButton.classList.toggle("is-active", isExpanded);
   dom.player.classList.toggle("is-fullscreen", isExpanded);
 
-  if (nativeFullscreen) {
-    revealControls();
-  } else {
-    window.clearTimeout(controlsHideTimer);
-    dom.player.classList.remove("is-idle");
-  }
+  revealControls();
+}
+
+function shouldAutoHideControls() {
+  return !dom.player.hidden
+    && (dom.player.classList.contains("is-fullscreen") || document.body.classList.contains("android-tv-app"))
+    && dom.playerOptions.hidden && !dom.channelSwitcher.classList.contains("is-open");
 }
 
 function revealControls() {
-  dom.player.classList.remove("is-idle");
+  dom.player.classList.remove("is-idle", "android-controls-hidden");
   window.clearTimeout(controlsHideTimer);
-
-  if (!document.fullscreenElement || !dom.playerOptions.hidden || dom.channelSwitcher.classList.contains("is-open")) {
-    return;
-  }
+  if (!shouldAutoHideControls()) return;
 
   controlsHideTimer = window.setTimeout(() => {
-    if (document.fullscreenElement && dom.playerOptions.hidden && !dom.channelSwitcher.classList.contains("is-open")) {
-      dom.player.classList.add("is-idle");
+    if (!shouldAutoHideControls()) return;
+    if (dom.playerToolbar.contains(document.activeElement)) {
+      const target = isTvOverlayActive() ? dom.tvOverlay : getPaneElement();
+      target.focus({ preventScroll: true });
     }
+    dom.player.classList.remove("android-toolbar-open");
+    dom.playerToolbar.querySelector(".android-focused")?.classList.remove("android-focused");
+    dom.player.classList.add("is-idle");
   }, CONTROLS_HIDE_DELAY);
+}
+
+function focusPlayerToolbar() {
+  revealControls();
+  dom.channelsButton.focus({ preventScroll: true });
 }
 
 function showChannelToast(item, paneId = activePaneId) {
@@ -4948,18 +4989,24 @@ function handlePlayerRemoteAction(event, action) {
     if (action === "ok") {
       event.preventDefault();
       clickFocusedButton();
+      revealControls();
       return true;
     }
     if (["up", "down", "left", "right"].includes(action)) {
       event.preventDefault();
       const controls = Array.from(document.querySelectorAll(".mundial-toolbar button")).filter(isElementVisible);
       moveSpatialFocus(controls, action);
+      revealControls();
       return true;
     }
   }
 
   if (action === "ok" && isTvMode()) {
     event.preventDefault();
+    if (dom.player.classList.contains("is-idle")) {
+      focusPlayerToolbar();
+      return true;
+    }
     toggleChannelSwitcher(true, { focus: true, paneId: activePaneId });
     revealControls();
     return true;
@@ -5023,15 +5070,19 @@ function isDataStale(lastLoadedAt, maxAge) {
 
 function startAutoRefresh() {
   window.clearInterval(streamxRefreshTimer);
+  window.clearInterval(futbolLibreRefreshTimer);
   window.clearInterval(channelsRefreshTimer);
   window.clearInterval(countdownRefreshTimer);
 
   streamxRefreshTimer = window.setInterval(() => {
     if (!document.hidden) {
       loadStreamxSchedule();
-      loadFutbolLibreMetadata();
     }
   }, STREAMX_REFRESH_INTERVAL);
+
+  futbolLibreRefreshTimer = window.setInterval(() => {
+    if (!document.hidden) loadFutbolLibreMetadata();
+  }, FUTBOL_LIBRE_REFRESH_INTERVAL);
 
   channelsRefreshTimer = window.setInterval(() => {
     if (!document.hidden) {
@@ -5100,12 +5151,12 @@ function createCatalogTile(item) {
 
   const logo = firstImageUrl(item.logo);
   const art = createElement("span", "mundial-channel-art");
-  const initial = createElement("span", "mundial-channel-initial", item.name?.slice(0, 1).toUpperCase() || "+");
-  initial.setAttribute("aria-hidden", "true");
-  art.append(initial);
+  const fallback = createElement("span", "mundial-channel-placeholder");
+  fallback.append(svgIcon("M3 5h18v12H3z", "M8 21h8m-4-4v4"));
+  art.append(fallback);
   if (logo) {
     const image = makeLeagueBadge(logo, "mundial-channel-logo");
-    image.addEventListener("load", () => { initial.hidden = true; }, { once: true });
+    image.addEventListener("load", () => { fallback.hidden = true; }, { once: true });
     art.append(image);
   }
   if (playable) {
@@ -5291,6 +5342,16 @@ function openEventDetail(event) {
     signals.append(list);
     dom.eventDetail.append(signals);
   }
+  if (event.channelOptions?.length) {
+    const channels = createElement("section", "mundial-signals");
+    channels.append(createElement("h3", "", "Canales anunciados por " + FUTBOL_LIBRE_PROVIDER));
+    const list = createElement("ul", "mundial-announced-channels");
+    event.channelOptions.forEach(({ name, language }) => {
+      list.append(createElement("li", "", [name, language].filter(Boolean).join(" · ")));
+    });
+    channels.append(list);
+    dom.eventDetail.append(channels);
+  }
   showHomeView("detalle");
 }
 
@@ -5435,6 +5496,8 @@ function bindEvents() {
   document.addEventListener("keydown", (event) => {
     const remoteAction = normalizeRemoteAction(event);
     showRemoteDebug(event, remoteAction);
+
+    if (event.key === "Tab" && !dom.player.hidden) revealControls();
 
     if (isTypingTarget(event.target) && !["back"].includes(remoteAction)) {
       return;

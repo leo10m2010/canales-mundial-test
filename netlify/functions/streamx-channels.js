@@ -1,4 +1,5 @@
 const { fetchStreamxJson } = require("./lib/streamx-domain");
+const CHANNEL_LOGOS = require("./lib/channel-logos.json");
 
 const SOURCE_PATH = "/canales/canales.json";
 const CACHE_MAX_AGE = 300;
@@ -48,8 +49,15 @@ async function fetchSource(timeoutMs, forceRefresh) {
     forceRefresh,
     isValid: (value) => Array.isArray(value) || Array.isArray(value?.channels) || Array.isArray(value?.canales),
   });
+  const channels = Array.isArray(data) ? data : (Array.isArray(data.channels) ? data.channels : data.canales);
   const responseBody = JSON.stringify({
-    channels: Array.isArray(data) ? data : (Array.isArray(data.channels) ? data.channels : data.canales),
+    channels: channels.map((channel) => {
+      const label = channel?.name || channel?.nombre || channel?.title;
+      const name = typeof label === "string" ? label.trim().toLowerCase() : "";
+      return Object.hasOwn(CHANNEL_LOGOS, name) && !channel.logo && !channel.image
+        ? { ...channel, logo: CHANNEL_LOGOS[name] }
+        : channel;
+    }),
     streamxOrigin: origin,
   });
   cachedBody = responseBody;
