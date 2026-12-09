@@ -303,9 +303,9 @@ public class MainActivity extends Activity {
                 "'.android-tv-app .highlights-frame{display:none!important}' +" +
                 "'.android-tv-app .toolbar .icon-button:focus,.android-tv-app .toolbar .icon-button.android-focused{outline:4px solid #fff!important;outline-offset:4px!important;box-shadow:0 0 0 8px rgba(255,255,255,.22)!important}' +" +
                 "'.android-tv-app .toolbar .icon-button:focus::after,.android-tv-app .toolbar .icon-button.android-focused::after{opacity:1!important;transform:translate(0,-50%)!important}' +" +
-                "'.android-tv-app .player.android-controls-hidden .toolbar{opacity:0!important;pointer-events:none!important;transform:translate(18px,-50%)!important}' +" +
+                "'.android-tv-app .player.android-controls-hidden .toolbar{opacity:0!important;pointer-events:none!important;transform:translateY(12px)!important}' +" +
                 "'.android-tv-app .player.android-controls-hidden .tv-overlay span,.android-tv-app .player.android-controls-hidden .tv-overlay small{opacity:0!important}' +" +
-                "'.android-tv-app .player.android-toolbar-open .toolbar{opacity:1!important;pointer-events:auto!important;transform:translateY(-50%)!important}' +" +
+                "'.android-tv-app .player.android-toolbar-open .toolbar{opacity:1!important;pointer-events:auto!important;transform:none!important}' +" +
                 "'.android-tv-app .player.android-toolbar-open .tv-overlay span,.android-tv-app .player.android-toolbar-open .tv-overlay small{opacity:0!important}';" +
                 "document.head.appendChild(style);" +
                 "var hint=document.querySelector('#tvOverlay small');" +

@@ -23,6 +23,7 @@ La agenda usa Netlify Functions para evitar CORS. Con `start-server.bat` la bibl
 - `tests/`: smoke tests y referencias visuales Playwright para escritorio, móvil y TV.
 - `netlify/functions/streamx-events.js`: proxy de agenda StreamX-HD.
 - `netlify/functions/streamx-channels.js`: proxy de canales 24/7 StreamX-HD.
+- `netlify/functions/futbol-libre.js` consulta los metadatos públicos de agenda y catálogo de Fútbol Libre.
 - `netlify/functions/thesportsdb-events.js`: proxy de eventos y marcadores por fecha TheSportsDB.
 
 El embed manual acepta URLs directas o iframes con `src`.
@@ -42,6 +43,9 @@ El embed manual acepta URLs directas o iframes con `src`.
 - Directorio de dominios activos: `streamveri.xyz`.
 - Canales por evento: dominio StreamX-HD activo + `/eventos.json`.
 - Canales 24/7: dominio StreamX-HD activo + `/canales/canales.json`.
+- Fútbol Libre complementa la misma agenda y la misma biblioteca. Las coincidencias conservan la ficha y las señales de StreamX-HD y muestran ambos proveedores de datos.
+- El adaptador de Fútbol Libre toma los horarios del JSON que usa el sitio, en hora peruana, y el catálogo de los datos estructurados de su portada. Mantiene cachés independientes para ambas consultas y prueba `futbollibreya.pe` si falla el catálogo principal.
+- Las entradas exclusivas de Fútbol Libre se muestran como información. El adaptador sólo devuelve nombres, deportes, competiciones y horarios. Para añadir señales de otro proveedor se requiere permiso del titular para integrarlas al reproductor.
 - Marcadores adicionales: `thesportsdb.com/api/v1/json/123/eventsday.php`.
 - Puedes definir `THESPORTSDB_API_KEY` en Netlify; si no existe se usa la key publica `123`.
 - Servidores de agenda: se actualizan cada 2 minutos.

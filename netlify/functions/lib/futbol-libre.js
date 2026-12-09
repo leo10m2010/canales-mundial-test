@@ -1,0 +1,127 @@
+const SITES = ["https://futbollibreshoy.pe/", "https://futbollibreya.pe/"];
+const AGENDA_URL = "https://agenda18.com/agenda.json";
+const PERU_OFFSET = "-05:00";
+const TIMEOUT_MS = 3000;
+
+function text(value) {
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+}
+
+function parseJson(value) {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+function toStartTime(day, time) {
+  const date = text(day);
+  const hour = text(time);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)
+    || !/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(hour)) return "";
+
+  const calendarDay = new Date(`${date}T00:00:00Z`);
+  if (!Number.isFinite(calendarDay.getTime()) || calendarDay.toISOString().slice(0, 10) !== date) return "";
+
+  return new Date(`${date}T${hour}${hour.length === 5 ? ":00" : ""}${PERU_OFFSET}`).toISOString();
+}
+
+function normalizeAgenda(payload) {
+  const items = Array.isArray(payload) ? payload : payload?.data;
+  if (!Array.isArray(items)) throw new Error("futbol_libre_invalid_agenda");
+
+  const events = new Map();
+  for (const item of items) {
+    const data = item?.attributes || item;
+    const id = item?.id;
+    const description = text(data?.diary_description);
+    const startsAt = toStartTime(data?.date_diary, data?.diary_hour);
+    if ((!text(id) && !Number.isSafeInteger(id)) || !description || !startsAt) continue;
+
+    const separator = description.indexOf(": ");
+    const title = separator < 0 ? description : description.slice(separator + 2);
+    if (!title) continue;
+    events.set(String(id), {
+      id: String(id),
+      title,
+      league: separator < 0 ? "" : description.slice(0, separator),
+      sport: text(data.deportes),
+      startsAt,
+    });
+  }
+  if (items.length && !events.size) throw new Error("futbol_libre_invalid_events");
+  return [...events.values()];
+}
+
+function channelFromPath(value, name, pageUrl) {
+  try {
+    const url = new URL(value, pageUrl);
+    const slug = url.pathname.match(/^\/en-vivo\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/i)?.[1];
+    const label = text(name);
+    if (url.origin === new URL(pageUrl).origin && slug && label) {
+      return { id: slug.toLowerCase(), name: label };
+    }
+  } catch {
+    // A malformed entry should not discard the rest of the catalog.
+  }
+  return null;
+}
+
+function parseCatalog(html, pageUrl) {
+  const configured = new Map();
+  const structured = new Map();
+  for (const [, attributes, body] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
+    const config = body.match(/^\s*window\.SITIO\s*=\s*([\s\S]*?)\s*;?\s*$/)?.[1];
+    if (config) {
+      const channels = parseJson(config)?.canales;
+      if (!Array.isArray(channels)) continue;
+      for (const entry of channels) {
+        const channel = channelFromPath(entry?.url, entry?.nombre, pageUrl);
+        if (channel) configured.set(channel.id, channel);
+      }
+    } else if (/\btype\s*=\s*["']application\/ld\+json["']/i.test(attributes)) {
+      const data = parseJson(body);
+      for (const list of Array.isArray(data?.["@graph"]) ? data["@graph"] : [data]) {
+        if (list?.["@type"] !== "ItemList" || !Array.isArray(list.itemListElement)) continue;
+        for (const entry of list.itemListElement) {
+          const channel = channelFromPath(entry?.url || entry?.item?.url,
+            text(entry?.name || entry?.item?.name).replace(/\s+en vivo$/i, ""), pageUrl);
+          if (channel) structured.set(channel.id, channel);
+        }
+      }
+    }
+  }
+  const channels = new Map([...structured, ...configured]);
+  if (!channels.size) throw new Error("futbol_libre_catalog_not_found");
+  return [...channels.values()];
+}
+
+async function fetchPublicData(url, accept) {
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+    redirect: "error",
+    headers: { accept },
+  });
+  if (!response.ok) throw new Error(`futbol_libre_http_${response.status}`);
+  return response;
+}
+
+async function fetchAgenda() {
+  const response = await fetchPublicData(AGENDA_URL, "application/json");
+  return normalizeAgenda(await response.json());
+}
+
+async function fetchCatalog() {
+  for (const site of SITES) {
+    try {
+      const response = await fetchPublicData(site, "text/html");
+      return parseCatalog(await response.text(), site);
+    } catch {
+      // The second site publishes the same catalog and serves as a fallback.
+    }
+  }
+  throw new Error("futbol_libre_catalog_unavailable");
+}
+
+module.exports = { fetchAgenda, fetchCatalog };

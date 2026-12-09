@@ -11,6 +11,7 @@
     <link rel="icon" href="icon.svg" type="image/svg+xml" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="mundial.css" />
   </head>
   <body>
     <div class="scene-transition" id="sceneTransition" aria-hidden="true">
@@ -21,10 +22,36 @@
       </div>
     </div>
 
-    <main class="home" id="setupPanel">
+    <main class="home" id="setupPanel" data-home-view="inicio">
+      <header class="mundial-nav">
+        <button class="mundial-wordmark" type="button" data-home-link="inicio" aria-label="Mundial+, inicio">Mundial<span>+</span></button>
+        <nav class="mundial-destinations" aria-label="Navegación principal">
+          <button type="button" data-home-link="inicio" aria-current="page">Inicio</button>
+          <button type="button" data-home-link="agenda">Agenda</button>
+          <button type="button" data-home-link="canales">Canales</button>
+          <button type="button" data-home-link="favoritos">Favoritos</button>
+        </nav>
+        <button class="mundial-search-link" type="button" data-home-link="buscar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
+          <span>Buscar</span>
+        </button>
+      </header>
       <section class="billboard" id="billboard">
-        <div class="top-nav">
-          <span class="brand">Mundial+</span>
+        <div class="billboard-fallback">
+          <p class="bf-brand">Mundial+</p>
+          <p class="bf-sub">Fútbol y canales en vivo</p>
+          <button class="mundial-secondary" type="button" data-home-link="agenda">Ver agenda</button>
+        </div>
+        <aside class="highlights-card" id="highlightsCard" hidden></aside>
+      </section>
+
+      <div class="shell">
+        <section id="agendaPanel" aria-labelledby="pageTitle">
+          <div class="agenda-view-head">
+            <h2 id="pageTitle" tabindex="-1">Agenda</h2>
+            <p id="pageSubtitle">Partidos y resultados</p>
+          </div>
+
           <nav class="top-tabs" id="agendaViewTabs" aria-label="Vista de agenda">
             <button class="top-tab" type="button" data-agenda-view="today">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></svg>
@@ -40,105 +67,87 @@
             </button>
             <button class="top-tab is-active" type="button" data-agenda-view="all">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /></svg>
-              <span>Todos</span>
-            </button>
-            <button class="top-tab" type="button" data-agenda-view="favorites">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z" /></svg>
-              <span>Favoritos</span>
+              <span>Por fecha</span>
             </button>
           </nav>
-          <span class="top-nav-spacer" aria-hidden="true"></span>
-        </div>
-        <div class="billboard-fallback">
-          <p class="bf-brand">Mundial+</p>
-          <p class="bf-sub">Fútbol y canales en vivo</p>
-        </div>
-        <aside class="highlights-card" id="highlightsCard" hidden></aside>
-      </section>
-
-      <div class="shell">
-        <div class="agenda-view-head">
-          <h2 id="pageTitle">World Cup</h2>
-          <p id="pageSubtitle">Partidos y resultados</p>
-        </div>
-
-      <form class="embed-form" id="embedForm">
-        <section class="agenda" aria-labelledby="agendaTitle">
-          <div class="section-heading agenda-heading">
-            <div>
-              <p class="preset-title">Marcador + servidores</p>
-              <h2 id="agendaTitle">Agenda de eventos</h2>
-            </div>
-            <div class="library-tools">
-              <button class="refresh-button" type="button" id="refreshStreamxButton">Actualizar agenda</button>
-              <span class="last-updated" id="lastUpdated">Actualizando...</span>
-              <span class="count-badge" id="agendaCount">0 eventos</span>
-            </div>
-          </div>
-          <p class="agenda-note">
-            Eventos y canales desde StreamX-HD. TheSportsDB y World Cup API enriquecen marcadores cuando hay coincidencia.
-          </p>
-          <div class="agenda-status" id="agendaStatus" role="status">Cargando agenda...</div>
-          <div class="agenda-filter" id="agendaFilter" hidden>
-            <button class="agenda-filter-trigger" id="agendaFilterButton" type="button" aria-expanded="false" aria-haspopup="true">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" /></svg>
-              <span id="agendaFilterLabel">Todos</span>
-              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
-            </button>
-            <div class="agenda-filter-panel">
-              <div class="agenda-scroll-shell" id="agendaSportShell" hidden>
-                <button class="tab-scroll-arrow is-left" type="button" data-scroll-tabs="agendaSportTabs" data-scroll-dir="-1" aria-label="Ver deportes anteriores">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7" /></svg>
-                </button>
-                <div class="agenda-sport-tabs" id="agendaSportTabs" aria-label="Filtrar eventos por deporte" hidden></div>
-                <button class="tab-scroll-arrow is-right" type="button" data-scroll-tabs="agendaSportTabs" data-scroll-dir="1" aria-label="Ver mas deportes">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
-                </button>
+          <section class="agenda" aria-labelledby="agendaTitle">
+            <div class="section-heading agenda-heading">
+              <div>
+                <p class="preset-title">Marcador + servidores</p>
+                <h2 id="agendaTitle">Agenda de eventos</h2>
+              </div>
+              <div class="library-tools">
+                <button class="refresh-button" type="button" id="refreshStreamxButton">Actualizar agenda</button>
+                <span class="last-updated" id="lastUpdated">Actualizando...</span>
+                <span class="count-badge" id="agendaCount">0 eventos</span>
               </div>
             </div>
-          </div>
-          <div class="agenda-scroll-shell" id="agendaDateShell" hidden>
-            <button class="tab-scroll-arrow is-left" type="button" data-scroll-tabs="agendaDateTabs" data-scroll-dir="-1" aria-label="Ver fechas anteriores">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7" /></svg>
-            </button>
-            <div class="agenda-date-tabs" id="agendaDateTabs" aria-label="Filtrar eventos por dia" hidden></div>
-            <button class="tab-scroll-arrow is-right" type="button" data-scroll-tabs="agendaDateTabs" data-scroll-dir="1" aria-label="Ver mas fechas">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
-            </button>
-          </div>
-          <div class="agenda-grid" id="agendaGrid"></div>
+            <div class="agenda-status" id="agendaStatus" role="status">Cargando agenda...</div>
+            <div class="agenda-filter" id="agendaFilter" hidden>
+              <button class="agenda-filter-trigger" id="agendaFilterButton" type="button" aria-expanded="false" aria-haspopup="true">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" /></svg>
+                <span id="agendaFilterLabel">Todos</span>
+                <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              </button>
+              <div class="agenda-filter-panel">
+                <div class="agenda-scroll-shell" id="agendaSportShell" hidden>
+                  <button class="tab-scroll-arrow is-left" type="button" data-scroll-tabs="agendaSportTabs" data-scroll-dir="-1" aria-label="Ver deportes anteriores">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7" /></svg>
+                  </button>
+                  <div class="agenda-sport-tabs" id="agendaSportTabs" aria-label="Filtrar eventos por deporte" hidden></div>
+                  <button class="tab-scroll-arrow is-right" type="button" data-scroll-tabs="agendaSportTabs" data-scroll-dir="1" aria-label="Ver mas deportes">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="agenda-scroll-shell" id="agendaDateShell" hidden>
+              <button class="tab-scroll-arrow is-left" type="button" data-scroll-tabs="agendaDateTabs" data-scroll-dir="-1" aria-label="Ver fechas anteriores">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7" /></svg>
+              </button>
+              <div class="agenda-date-tabs" id="agendaDateTabs" aria-label="Filtrar eventos por dia" hidden></div>
+              <button class="tab-scroll-arrow is-right" type="button" data-scroll-tabs="agendaDateTabs" data-scroll-dir="1" aria-label="Ver mas fechas">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+              </button>
+            </div>
+            <div class="agenda-grid" id="agendaGrid"></div>
+          </section>
+
         </section>
 
-        <div class="presets" aria-label="Embeds por defecto">
-          <div class="section-heading">
-            <div>
-              <p class="preset-title">Canales rapidos</p>
-              <h2>Biblioteca en vivo</h2>
-            </div>
-            <div class="library-tools">
-              <label class="search-box" for="channelSearch">
-                <span>Buscar</span>
-                <input id="channelSearch" type="search" autocomplete="off" placeholder="Canal, pais, opcion..." />
-              </label>
-              <span class="count-badge" id="channelCount">0 canales</span>
-            </div>
+        <section class="mundial-section mundial-catalog" id="channelsPanel" aria-labelledby="channelsTitle">
+          <div class="mundial-section-head">
+            <h2 id="channelsTitle" tabindex="-1">Canales 24/7</h2>
+            <label class="mundial-field" for="channelSearch">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
+              <input id="channelSearch" type="search" autocomplete="off" placeholder="Buscar canal" aria-label="Buscar canal" />
+            </label>
           </div>
-          <div class="key-hints" aria-label="Atajos de teclado">
-            <span><kbd>N</kbd> siguiente</span>
-            <span><kbd>P</kbd> anterior</span>
-            <span><kbd>C</kbd> canales</span>
-            <span><kbd>D</kbd> doble</span>
-            <span><kbd>V</kbd> ventana</span>
-            <span><kbd>F</kbd> fullscreen</span>
-            <span><kbd>T</kbd> PC/TV</span>
-            <span><kbd>Esc</kbd> atras</span>
-          </div>
-          <div class="preset-groups" id="presetGroups"></div>
-        </div>
+          <div class="mundial-filters" id="channelFilters" role="group" aria-label="Filtrar canales" hidden></div>
+          <span class="sr-only" id="channelCount" role="status"></span>
+          <div class="mundial-channel-grid" id="presetGroups"></div>
+        </section>
 
+        <section class="mundial-section" id="favoritesPanel" aria-labelledby="favoritesTitle" hidden>
+          <h2 id="favoritesTitle" tabindex="-1">Favoritos</h2>
+          <div class="mundial-saved-grid" id="savedEvents"></div>
+        </section>
+
+        <section class="mundial-section" id="searchPanel" aria-labelledby="searchTitle" hidden>
+          <h2 id="searchTitle" tabindex="-1">Buscar</h2>
+          <label class="mundial-field mundial-global-field" for="globalSearch">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
+            <input id="globalSearch" type="search" autocomplete="off" placeholder="Busca eventos o canales" aria-label="Busca eventos o canales" />
+          </label>
+          <div id="searchResults" class="mundial-search-results"></div>
+        </section>
+
+        <section class="mundial-section mundial-event-detail" id="eventDetail" aria-labelledby="eventDetailTitle" hidden></section>
+
+        <form class="embed-form" id="embedForm" hidden>
         <details class="custom-embed">
-          <summary>Probar otro embed</summary>
-          <label for="embedInput">Codigo embed</label>
+          <summary>Abrir una señal propia</summary>
+          <label for="embedInput">URL o código embed</label>
           <textarea
             id="embedInput"
             name="embedInput"
@@ -147,21 +156,12 @@
           ></textarea>
 
           <div class="actions">
-            <button class="primary" type="submit">Abrir player</button>
-            <button class="secondary" type="button" id="demoButton">Usar demo</button>
+            <button class="primary" type="submit">Abrir en el reproductor</button>
           </div>
 
-          <p class="hint">
-            Consejo: si pegas solo una URL, la pagina intentara cargarla como iframe.
-          </p>
         </details>
       </form>
 
-      <footer class="site-footer">
-        <div class="site-footer-brand">Mundial+</div>
-        <p class="site-footer-tagline">Fútbol y canales en vivo, en un solo lugar.</p>
-        <p class="site-footer-legal">Mundial+ · Todos los eventos en directo · 2026</p>
-      </footer>
       </div>
     </main>
 
@@ -191,58 +191,64 @@
       </div>
       <div class="channel-switcher" id="channelSwitcher" role="dialog" tabindex="-1" aria-label="Cambiar canal" aria-hidden="true"></div>
       <div class="channel-toast" id="channelToast" role="status" aria-live="polite" aria-atomic="true"></div>
-      <div class="toolbar" aria-label="Controles del reproductor">
+      <div class="toolbar mundial-toolbar" aria-label="Controles del reproductor">
         <button class="icon-button" type="button" id="channelsButton" aria-label="Canales" aria-expanded="false" aria-controls="channelSwitcher" title="Canales (C)">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
           </svg>
-          <span class="sr-only">Canales</span>
+          <span class="mundial-control-label">Canales</span>
         </button>
         <button class="icon-button" type="button" id="splitButton" aria-label="Agregar segunda pantalla" title="Agregar segunda pantalla (D)">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="3" y="3" width="18" height="18" rx="2" /><path d="M12 3v18" />
           </svg>
-          <span class="sr-only">Vista doble</span>
+          <span class="mundial-control-label">Vista doble</span>
         </button>
         <button class="icon-button" type="button" id="closeSplitButton" aria-label="Cerrar segunda pantalla" title="Cerrar segunda pantalla" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="3" y="3" width="18" height="18" rx="2" />
           </svg>
-          <span class="sr-only">Cerrar segunda pantalla</span>
+          <span class="mundial-control-label">Cerrar segunda</span>
         </button>
         <button class="icon-button" type="button" id="fullscreenButton" aria-label="Pantalla completa" title="Pantalla completa (F)">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" />
           </svg>
-          <span class="sr-only">Pantalla completa</span>
+          <span class="mundial-control-label">Pantalla completa</span>
         </button>
-        <button class="icon-button" type="button" id="modeToggleButton" aria-label="Modo TV" title="Modo TV (T)">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="2" y="7" width="20" height="15" rx="2" /><polyline points="17 2 12 7 7 2" />
-          </svg>
-          <span class="sr-only">Modo TV</span>
+        <button class="icon-button" type="button" id="playerOptionsButton" aria-expanded="false" aria-controls="playerOptions" title="Opciones">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16M8 5v4m8 1v4m-5 1v4" /></svg>
+          <span class="mundial-control-label">Opciones</span>
         </button>
-        <button class="icon-button" type="button" id="retrySourceButton" aria-label="Reintentar fuente" title="Reintentar fuente (R)">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5M18.4 9A7 7 0 0 0 6.2 6.2L4 9m16 6-2.2 2.8A7 7 0 0 1 5.6 15" /></svg>
-          <span class="sr-only">Reintentar fuente</span>
-        </button>
-        <button class="icon-button is-unsafe" type="button" id="embedSecurityButton" aria-label="Modo compatible: los popups pueden abrirse" aria-pressed="false" title="Modo compatible: los popups pueden abrirse (S)">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 3 20 6v5c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V6l8-3Z" /><path d="m9 12 2 2 4-5" />
-          </svg>
-          <span class="sr-only">Protección anti-popup</span>
-        </button>
-        <button class="icon-button" type="button" id="iframeControlButton" aria-label="Liberar iframe" title="Liberar iframe (I)">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />
-          </svg>
-          <span class="sr-only">Liberar iframe</span>
-        </button>
+        <div id="playerOptions" class="mundial-player-options" hidden>
+          <button class="icon-button" type="button" id="modeToggleButton" aria-label="Modo TV" title="Modo TV (T)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="2" y="7" width="20" height="15" rx="2" /><polyline points="17 2 12 7 7 2" />
+            </svg>
+            <span class="mundial-control-label">Modo TV</span>
+          </button>
+          <button class="icon-button" type="button" id="retrySourceButton" aria-label="Reintentar fuente" title="Reintentar fuente (R)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5M18.4 9A7 7 0 0 0 6.2 6.2L4 9m16 6-2.2 2.8A7 7 0 0 1 5.6 15" /></svg>
+            <span class="mundial-control-label">Reintentar señal</span>
+          </button>
+          <button class="icon-button is-unsafe" type="button" id="embedSecurityButton" aria-label="Modo compatible: los popups pueden abrirse" aria-pressed="false" title="Modo compatible: los popups pueden abrirse (S)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3 20 6v5c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10V6l8-3Z" /><path d="m9 12 2 2 4-5" />
+            </svg>
+            <span class="mundial-control-label">Protección de ventanas</span>
+          </button>
+          <button class="icon-button" type="button" id="iframeControlButton" aria-label="Liberar iframe" title="Liberar iframe (I)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+            <span class="mundial-control-label">Control de la señal</span>
+          </button>
+        </div>
         <button class="icon-button" type="button" id="closeButton" aria-label="Atras" title="Atras (Esc)">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="m12 19-7-7 7-7M19 12H5" />
           </svg>
-          <span class="sr-only">Atras</span>
+          <span class="mundial-control-label">Atrás</span>
         </button>
       </div>
     </section>
