@@ -74,6 +74,101 @@ test("Fútbol Libre uses structured metadata, falls back to the mirror and serve
   }
 });
 
+test("validates and decodes Fútbol Libre embeds during agenda refresh", async () => {
+  const path = require.resolve("../netlify/functions/futbol-libre");
+  delete require.cache[path];
+  const { handler } = require(path);
+  const originalFetch = global.fetch;
+  const originalNow = Date.now;
+  const previousHosts = process.env.FUTBOL_LIBRE_EMBED_HOSTS;
+  const request = { httpMethod: "GET" };
+  let now = originalNow();
+
+  const encode = (url, format = "base64") => Buffer.from(url).toString(format);
+  const wrap = (token) => "/embed/eventos.html?r=" + token;
+  const html = "https://player.example/watch.html?label=~~~";
+  const playlist = "https://player.example/live/primary.M3U8?session=1";
+  expect(encode(html)).toContain("+");
+  const approved = [
+    { originalUrl: wrap(encode(html)), decodedUrl: html, type: "embed" },
+    { originalUrl: wrap(encodeURIComponent(encode(html))), decodedUrl: html, type: "embed" },
+    {
+      originalUrl: "https://futbollibreya.pe/embed/eventos.html?r=" + encode(html, "base64url"),
+      decodedUrl: html, type: "embed",
+    },
+    { originalUrl: wrap(encode(playlist)), decodedUrl: playlist, type: "hls" },
+    { originalUrl: "//player.example/direct", decodedUrl: "https://player.example/direct", type: "embed" },
+    { originalUrl: playlist, decodedUrl: playlist, type: "hls" },
+    {
+      originalUrl: "players/signal.html", decodedUrl: "https://futbollibreshoy.pe/players/signal.html", type: "embed",
+    },
+    {
+      originalUrl: wrap(encode("../player.html")), decodedUrl: "https://futbollibreshoy.pe/player.html", type: "embed",
+    },
+  ];
+  const rejected = [
+    wrap(""),
+    wrap("YWJj$"),
+    wrap("%20" + encode(html)),
+    wrap(encode(html) + "="),
+    wrap(Buffer.from([255]).toString("base64")),
+    wrap(encode(html)) + "&r=" + encode(html),
+    wrap(encode("http://player.example/watch")),
+    wrap(encode("javascript:alert(1)")),
+    wrap(encode("https://player.example.other.invalid/watch")),
+    wrap(encode("https://player.example@other.invalid/watch")),
+    wrap(encode("https://guest@player.example/watch")),
+    wrap(encode("https://player.example:8443/watch")),
+    "https://other.invalid" + wrap(encode(html)),
+    "http://futbollibreshoy.pe" + wrap(encode(html)),
+    "https://other.invalid/watch",
+    "http://player.example/watch",
+    null,
+  ];
+  const embeds = [...approved.map(({ originalUrl }) => originalUrl), ...rejected].map((url, index) => ({
+    id: index + 1, attributes: { embed_name: "Canal " + (index + 1), idioma: "Español", embed_iframe: url },
+  }));
+  const metadata = embeds.map(({ id, attributes }) => ({
+    id: String(id), name: attributes.embed_name, language: attributes.idioma,
+  }));
+
+  Date.now = () => now;
+  global.fetch = async (url) => {
+    if (url === "https://agenda18.com/agenda.json") {
+      return Response.json({ data: [{ id: 13, attributes: {
+        diary_description: "Liga: Local vs Visitante",
+        date_diary: "2026-12-09",
+        diary_hour: "15:00",
+        embeds: { data: embeds },
+      } }] });
+    }
+    return new Response('<script>window.SITIO = {"canales":[{"nombre":"ESPN","url":"/en-vivo/espn/"}]};</script>');
+  };
+
+  try {
+    delete process.env.FUTBOL_LIBRE_EMBED_HOSTS;
+    const first = await handler(request);
+    expect(first.statusCode).toBe(200);
+    expect(JSON.parse(first.body).events[0].channelOptions).toEqual(metadata);
+
+    process.env.FUTBOL_LIBRE_EMBED_HOSTS = "PLAYER.EXAMPLE, futbollibreshoy.pe";
+    now += 59_999;
+    expect((await handler(request)).body).toBe(first.body);
+
+    now++;
+    const refreshed = await handler(request);
+    expect(refreshed.statusCode).toBe(200);
+    expect(JSON.parse(refreshed.body).events[0].channelOptions).toEqual(metadata.map((option, index) =>
+      approved[index] ? { ...option, embed: approved[index] } : option));
+  } finally {
+    global.fetch = originalFetch;
+    Date.now = originalNow;
+    if (previousHosts === undefined) delete process.env.FUTBOL_LIBRE_EMBED_HOSTS;
+    else process.env.FUTBOL_LIBRE_EMBED_HOSTS = previousHosts;
+    delete require.cache[path];
+  }
+});
+
 test("unifies metadata and keeps playback inside the existing provider", async ({ page }, testInfo) => {
   const date = new Date("2026-12-09T20:00:00Z");
   const origins = [];
@@ -100,7 +195,8 @@ test("unifies metadata and keeps playback inside the existing provider", async (
     ] } });
     if (path.endsWith("/futbol-libre")) return route.fulfill({ json: { events: [
       { id: "93", title: "Liverpool vs Oporto", league: "UEFA Champions League", sport: "futbol", startsAt: date.toISOString(),
-        channelOptions: [{ id: "32", name: "ESPN 2", language: "Español", embed_iframe: "https://signal.invalid/" }] },
+        channelOptions: [{ id: "32", name: "ESPN 2", language: "Español",
+          embed: { originalUrl: "/embed/eventos.html?r=test", decodedUrl: "https://signal.invalid/", type: "embed" } }] },
       { id: "94", title: "Antofagasta vs San Luis", league: "Primera B", sport: "futbol", startsAt: date.toISOString(),
         servers: [{ url: "https://signal.invalid/" }],
         channelOptions: [{ id: "33", name: "DSports", language: "Español" }] },

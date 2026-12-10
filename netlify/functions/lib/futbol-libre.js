@@ -1,4 +1,5 @@
 const SITES = ["https://futbollibreshoy.pe/", "https://futbollibreya.pe/"];
+const SITE_HOSTS = new Set(SITES.map((site) => new URL(site).hostname));
 const AGENDA_URL = "https://agenda18.com/agenda.json";
 const LOGO_ORIGIN = "https://img.agenda18.com";
 const PERU_OFFSET = "-05:00";
@@ -31,14 +32,60 @@ function publicImageUrl(value) {
   return "";
 }
 
-function normalizeChannelOptions(embeds) {
+function parseEmbedUrl(value, base) {
+  if (!value || /[\s\\\u0000-\u001f\u007f<>]/u.test(value)) return null;
+  try {
+    const url = new URL(value, base);
+    if (url.protocol === "https:" && !url.username && !url.password && !url.port) return url;
+  } catch {
+    // A malformed link does not invalidate its channel.
+  }
+  return null;
+}
+
+function decodeBase64Url(value) {
+  const encoded = value.replace(/-/g, "+").replace(/_/g, "/");
+  const bytes = Buffer.from(encoded, "base64");
+  const canonical = bytes.toString("base64");
+  if (encoded !== canonical && encoded !== canonical.replace(/=+$/, "")) return "";
+  const decoded = bytes.toString("utf8");
+  return Buffer.from(decoded, "utf8").equals(bytes) ? decoded : "";
+}
+
+function normalizeEmbed(value, authorizedHosts) {
+  if (typeof value !== "string") return null;
+  const originalUrl = value.trim();
+  const original = parseEmbedUrl(originalUrl, SITES[0]);
+  if (!original) return null;
+
+  // URLSearchParams would interpret an unescaped Base64 "+" as a space.
+  const tokens = new URLSearchParams(original.search.replace(/\+/g, "%2B")).getAll("r");
+  let target = original;
+  if (tokens.length) {
+    if (tokens.length !== 1
+      || (!SITE_HOSTS.has(original.hostname) && !authorizedHosts.has(original.hostname))) return null;
+    target = parseEmbedUrl(decodeBase64Url(tokens[0]), original);
+  }
+  if (!target || !authorizedHosts.has(target.hostname)) return null;
+  return {
+    originalUrl,
+    decodedUrl: target.href,
+    type: /\.m3u8$/i.test(target.pathname) ? "hls" : "embed",
+  };
+}
+
+function normalizeChannelOptions(embeds, authorizedHosts) {
   if (!Array.isArray(embeds)) return [];
   const options = new Map();
   for (const entry of embeds) {
-    const { embed_name: name, idioma: language } = entry?.attributes || {};
+    const { embed_name: name, idioma: language, embed_iframe: embedUrl } = entry?.attributes || {};
     const label = text(name);
     const id = Number.isSafeInteger(entry?.id) ? String(entry.id) : text(entry?.id);
-    if (id && label) options.set(id, { id, name: label, language: text(language) });
+    if (!id || !label) continue;
+    const embed = normalizeEmbed(embedUrl, authorizedHosts);
+    const option = { id, name: label, language: text(language) };
+    if (embed) option.embed = embed;
+    options.set(id, option);
   }
   return [...options.values()];
 }
@@ -59,6 +106,8 @@ function normalizeAgenda(payload) {
   const items = Array.isArray(payload) ? payload : payload?.data;
   if (!Array.isArray(items)) throw new Error("futbol_libre_invalid_agenda");
 
+  const authorizedHosts = new Set((process.env.FUTBOL_LIBRE_EMBED_HOSTS || "")
+    .toLowerCase().split(/[\s,]+/).filter(Boolean));
   const events = new Map();
   for (const item of items) {
     const data = item?.attributes || item;
@@ -79,7 +128,7 @@ function normalizeAgenda(payload) {
       startsAt,
       featured: data.destacado === true,
       image: publicImageUrl(region?.image?.data?.attributes?.url),
-      channelOptions: normalizeChannelOptions(data.embeds?.data),
+      channelOptions: normalizeChannelOptions(data.embeds?.data, authorizedHosts),
     });
   }
   if (items.length && !events.size) throw new Error("futbol_libre_invalid_events");
