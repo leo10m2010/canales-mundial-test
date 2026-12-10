@@ -481,7 +481,31 @@ button.mundial-channel:is(:hover, :focus-visible) .mundial-channel-art { border-
 }
 
 .mundial-event-poster { width: 100%; height: 100%; position: absolute; inset: 0; object-fit: cover; }
-.mundial-event-emblem { width: 44%; height: 64%; object-fit: contain; }
+.mundial-event-emblems {
+  display: flex;
+  gap: 14px;
+  justify-content: center;
+  align-items: center;
+  width: 55%;
+}
+.mundial-event-emblems > span { display: grid; place-items: center; width: 50%; aspect-ratio: 1; }
+.mundial-event-emblems img { width: 100%; height: 100%; object-fit: contain; }
+.mundial-event-emblems.has-poster {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: min(28%, 110px);
+  padding: 5px;
+  gap: 6px;
+  border-radius: 8px;
+  background: var(--mundial-surface);
+}
+.team-badge-fallback { color: var(--mundial-dim); }
+.bb-team .team-badge-fallback { width: clamp(36px, 5vw, 86px); height: clamp(36px, 5vw, 86px); }
+.event-visual-mark .team-badge-fallback,
+.pane-flag .team-badge-fallback { width: 70%; height: 70%; }
+.pane-flag img.team-badge-image { object-fit: contain; }
+.player:not(.is-idle) .pane-match.has-teams { opacity: 1; transform: translateY(0); }
 .mundial-event-caption { display: grid; gap: 2px; padding: 0 4px; }
 .mundial-event-caption > span { color: var(--mundial-dim); font-weight: 500; }
 .mundial-saved { position: relative; min-width: 0; }

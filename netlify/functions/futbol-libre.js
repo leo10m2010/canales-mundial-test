@@ -1,4 +1,6 @@
 const { fetchAgenda, fetchCatalog } = require("./lib/futbol-libre");
+const { filterAvailableMedia } = require("./lib/provider-media");
+const { openStore, readRecord, writeRecord } = require("./lib/persistent-cache");
 
 const HEADERS = {
   "access-control-allow-origin": "*",
@@ -10,21 +12,28 @@ const CACHE = {
   channels: { load: fetchCatalog, ttl: 5 * 60_000, maxAge: 24 * 60 * 60_000 },
 };
 
-async function loadMetadata(cache, refresh) {
+async function loadMetadata(cache, refresh, store, kind) {
   if (!refresh && cache.value && Date.now() - cache.loadedAt < cache.ttl) {
-    return { value: cache.value, loadedAt: cache.loadedAt, fresh: true };
+    return { value: cache.value, loadedAt: cache.loadedAt, fresh: true, sources: cache.sources };
   }
 
   if (!cache.pending) {
-    cache.pending = cache.load().then((value) => {
+    const key = "futbol-libre/" + kind;
+    const inventory = { identified: 0, pending: new Set() };
+    cache.pending = cache.load(inventory).then(async (value) => {
+      const unavailable = kind === "events" ? await filterAvailableMedia(value, []) : await filterAvailableMedia([], value);
+      const sources = { identified: inventory.identified, pendingHosts: [...inventory.pending], unavailable };
       cache.value = value;
       cache.loadedAt = Date.now();
-      return { value, loadedAt: cache.loadedAt, fresh: true };
-    }).catch(() => ({
-      value: Date.now() - cache.loadedAt < cache.maxAge ? cache.value : null,
-      loadedAt: cache.loadedAt,
-      fresh: false,
-    })).finally(() => { cache.pending = null; });
+      cache.sources = sources;
+      const snapshot = { value, loadedAt: cache.loadedAt, fresh: true, sources };
+      await writeRecord(store, key, snapshot);
+      return snapshot;
+    }).catch(async () => {
+      const saved = cache.value ? cache : await readRecord(store, key);
+      return { value: saved && Date.now() - saved.loadedAt < cache.maxAge ? saved.value : null,
+        loadedAt: saved?.loadedAt, sources: saved?.sources, fresh: false };
+    }).finally(() => { cache.pending = null; });
   }
   return cache.pending;
 }
@@ -32,6 +41,12 @@ async function loadMetadata(cache, refresh) {
 function getStatus(result) {
   if (!result.value) return "unavailable";
   return result.fresh ? "current" : "stale";
+}
+
+function currentOption(option, fresh) {
+  if (!option.embed || (fresh && (!option.embed.expiresAt || new Date(option.embed.expiresAt).getTime() > Date.now()))) return option;
+  const { embed, ...metadata } = option;
+  return metadata;
 }
 
 exports.handler = async (event) => {
@@ -46,9 +61,10 @@ exports.handler = async (event) => {
   }
 
   const refresh = Boolean(event.queryStringParameters?.v || event.queryStringParameters?.refresh);
+  const store = openStore(event, "mundial-provider-catalogs");
   const [events, channels] = await Promise.all([
-    loadMetadata(CACHE.events, refresh),
-    loadMetadata(CACHE.channels, refresh),
+    loadMetadata(CACHE.events, refresh, store, "events"),
+    loadMetadata(CACHE.channels, refresh, store, "channels"),
   ]);
   if (!events.value && !channels.value) {
     return {
@@ -63,10 +79,16 @@ exports.handler = async (event) => {
     statusCode: 200,
     headers,
     body: JSON.stringify({
-      events: events.value,
+      events: events.value?.map((event) => ({ ...event,
+        channelOptions: event.channelOptions.map((option) => currentOption(option, events.fresh)) })) ?? null,
       eventsUpdatedAt: events.value ? events.loadedAt : null,
-      channels: channels.value,
+      channels: channels.value?.map((option) => currentOption(option, channels.fresh)) ?? null,
       diagnostics: { events: getStatus(events), channels: getStatus(channels) },
+      sources: {
+        identified: (events.sources?.identified || 0) + (channels.sources?.identified || 0),
+        pendingHosts: [...new Set([...(events.sources?.pendingHosts || []), ...(channels.sources?.pendingHosts || [])])],
+        unavailable: (events.sources?.unavailable || 0) + (channels.sources?.unavailable || 0),
+      },
     }),
   };
 };

@@ -1,3 +1,4 @@
+const { readApprovals, approveArtwork } = require("./lib/team-artwork");
 const API_KEY = process.env.THESPORTSDB_API_KEY || "123";
 const API_BASE_URL = `https://www.thesportsdb.com/api/v1/json/${API_KEY}/eventsday.php`;
 const CACHE_MAX_AGE = 300;
@@ -93,11 +94,25 @@ async function fetchJson(url, timeoutMs) {
 }
 
 async function fetchEventsForDates(dates) {
+  const approvals = readApprovals();
   const settled = await Promise.allSettled(dates.map(async (date) => {
     const url = `${API_BASE_URL}?d=${encodeURIComponent(date)}`;
     const data = await fetchJson(url, REQUEST_TIMEOUT_MS);
     const events = Array.isArray(data?.events) ? data.events : [];
-    return events.map((event) => ({ ...event, sourceDate: date }));
+    return events.map((event) => {
+      const record = { ...event, sourceDate: date };
+      for (const side of ["Home", "Away"]) {
+        const id = event["id" + side + "Team"];
+        const badge = "str" + side + "TeamBadge";
+        const logo = "str" + side + "TeamLogo";
+        const art = approveArtwork(approvals, "thesportsdb", id, event[badge])
+          || approveArtwork(approvals, "thesportsdb", id, event[logo]);
+        record[badge] = art?.url;
+        record[logo] = undefined;
+        record[side.toLowerCase() + "BadgeCredit"] = art?.credit;
+      }
+      return record;
+    });
   }));
 
   const results = settled.flatMap((result) => result.status === "fulfilled" ? result.value : []);

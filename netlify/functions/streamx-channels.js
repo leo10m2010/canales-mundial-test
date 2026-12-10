@@ -1,4 +1,5 @@
 const { fetchStreamxJson } = require("./lib/streamx-domain");
+const { openStore, readRecord, writeRecord } = require("./lib/persistent-cache");
 const CHANNEL_LOGOS = require("./lib/channel-logos.json");
 
 const SOURCE_PATH = "/canales/canales.json";
@@ -8,6 +9,7 @@ const ERROR_CACHE_CONTROL = "no-store";
 const MEMORY_TTL_MS = CACHE_MAX_AGE * 1000;
 const REQUEST_TIMEOUT_MS = 8000;
 const STALE_REQUEST_TIMEOUT_MS = 3000;
+const PERSISTENT_MAX_AGE = 24 * 60 * 60_000;
 
 const BASE_HEADERS = {
   "access-control-allow-origin": "*",
@@ -43,7 +45,7 @@ function isMemoryCacheFresh() {
   return cachedBody && Date.now() - cachedAt < MEMORY_TTL_MS;
 }
 
-async function fetchSource(timeoutMs, forceRefresh) {
+async function fetchSource(timeoutMs, forceRefresh, store) {
   const { data, origin } = await fetchStreamxJson(SOURCE_PATH, {
     timeoutMs,
     forceRefresh,
@@ -62,6 +64,7 @@ async function fetchSource(timeoutMs, forceRefresh) {
   });
   cachedBody = responseBody;
   cachedAt = Date.now();
+  await writeRecord(store, "streamx/channels", { body: responseBody, cachedAt });
 
   return { statusCode: 200, headers: makeHeaders({ "x-cache": "origin" }), body: responseBody };
 }
@@ -80,6 +83,7 @@ exports.handler = async (event) => {
   }
 
   const forceRefresh = hasForceRefresh(event);
+  const store = openStore(event, "mundial-provider-catalogs");
 
   if (!forceRefresh && isMemoryCacheFresh()) {
     return {
@@ -94,16 +98,17 @@ exports.handler = async (event) => {
 
   try {
     const timeoutMs = cachedBody && !forceRefresh ? STALE_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
-    return await fetchSource(timeoutMs, forceRefresh);
+    return await fetchSource(timeoutMs, forceRefresh, store);
   } catch (error) {
-    if (cachedBody) {
+    const saved = cachedBody ? { body: cachedBody, cachedAt } : await readRecord(store, "streamx/channels");
+    if (saved?.body && Date.now() - saved.cachedAt < PERSISTENT_MAX_AGE) {
       return {
         statusCode: 200,
         headers: makeHeaders({
           "x-cache": "stale",
-          age: String(Math.floor((Date.now() - cachedAt) / 1000)),
+          age: String(Math.floor((Date.now() - saved.cachedAt) / 1000)),
         }),
-        body: JSON.stringify({ ...JSON.parse(cachedBody), diagnostics: { channels: "stale" } }),
+        body: JSON.stringify({ ...JSON.parse(saved.body), diagnostics: { channels: "stale" } }),
       };
     }
 

@@ -52,6 +52,25 @@ El embed manual acepta URLs directas o iframes con `src`.
 - La biblioteca conserva el logo del proveedor cuando está disponible y complementa los canales con imágenes del [índice de logos de IPTV-org](https://github.com/iptv-org/api#logos). Los canales sin imagen usan un icono de pantalla.
 - Marcadores adicionales: `thesportsdb.com/api/v1/json/123/eventsday.php`.
 - Puedes definir `THESPORTSDB_API_KEY` en Netlify; si no existe se usa la key publica `123`.
+
+## Registro de proveedores
+
+El endpoint `/.netlify/functions/providers` publica el registro y los feeds configurados. El panel **Estado de los proveedores**, al pie de Agenda, muestra la última actualización, los dominios pendientes, las fuentes habilitadas y las transmisiones HLS que empezaron a reproducirse en esa sesión. La apertura de un iframe externo por sí sola no confirma reproducción.
+
+- `MUNDIAL_PROVIDERS` es una lista JSON opcional de objetos con `id`, `name`, `url`, `refreshSeconds` y `playbackHosts`. La URL debe ser HTTPS y corresponder a un feed JSON autorizado. `enabled: false` desactiva una entrada. El intervalo se limita a 60–3600 segundos.
+- Cada feed publica `events` y/o `channels`. Cada evento incluye `id`, `title`, `startsAt` (fecha ISO con zona), `sport`, `league`, `country` y `channelOptions`. Los canales y las opciones incluyen `id`, `name`, `language` y opcionalmente `source`. Una fuente contiene `url`, el tipo opcional `embed` o `hls`, y la fecha opcional `expiresAt`.
+- Solo se consultan reproductores de dominios autorizados en `playbackHosts` o `FUTBOL_LIBRE_EMBED_HOSTS`. Las comprobaciones usan HTTPS sin redirecciones, revisan el tipo de respuesta y las políticas de inserción o CORS. `MUNDIAL_SITE_URL` permite indicar otro origen propio cuando Mundial+ se publica con dominio personalizado. Los dominios desconocidos aparecen en el diagnóstico por nombre de host. La actualización nunca agrega dominios de reproducción automáticamente.
+- Netlify Blobs guarda los últimos metadatos válidos en `mundial-provider-catalogs`. Los feeds nuevos y Fútbol Libre vuelven a mostrar solo los metadatos durante un fallo o cuando vence la fuente. Las rutas de StreamX-HD mantienen su recuperación habitual y añaden respaldo persistente.
+
+## Identificación de equipos y escudos
+
+Mundial+ usa primero los escudos válidos del proveedor y orienta los datos de TheSportsDB según las identidades del local y del visitante. Normaliza abreviaturas, alias y tildes y compara deporte, país, competición y división cuando están disponibles. Un resultado ambiguo conserva el icono deportivo.
+
+- `THESPORTSDB_API_KEY` habilita búsquedas de equipos por nombre para los planes que las incluyen. Con la clave pública el enriquecimiento usa identificadores de equipo cuando el feed los proporciona. La consulta respeta los límites de la API.
+- `API_FOOTBALL_KEY` habilita una consulta alternativa para equipos de fútbol con país conocido. Ambas claves se guardan como variables de Netlify Functions.
+- `MUNDIAL_TEAM_BADGE_APPROVALS` es un objeto JSON con claves `thesportsdb:<id>` o `api-football:<id>`. Cada valor incluye la `url` exacta autorizada, `credit` visible y `permission` con la licencia o referencia interna a la autorización. Se conservan los IDs del feed aunque el escudo siga pendiente. Verifica los derechos de la imagen antes de añadir la entrada. [Términos de TheSportsDB](https://www.thesportsdb.com/docs_terms_of_use.php) · [Documentación de API-Football](https://www.api-football.com/documentation-v3)
+- `MUNDIAL_TEAM_CATALOG` admite una lista JSON opcional de registros revisados con `id`, `provider` (`thesportsdb` o `api-football`), `name`, `aliases`, `sport`, `country`, `competition`, `url` y `updatedAt` en milisegundos. El catálogo también consulta las aprobaciones antes de servir una imagen.
+- Netlify Blobs conserva coincidencias por 30 días y consultas sin resultado por 24 horas. Si falla una API, se conserva un escudo previamente autorizado y se reintenta tras una pausa breve. El diagnóstico muestra fuentes y errores sin incluir claves de API. Las imágenes se cargan de forma diferida y una imagen rota cede su lugar al siguiente escudo disponible o al icono del deporte.
 - Servidores de agenda: se actualizan cada 2 minutos.
 - Canales 24/7: se actualizan cada 10 minutos.
 - La agenda se pinta apenas llega StreamX-HD; TheSportsDB enriquece marcadores cuando hay coincidencia.

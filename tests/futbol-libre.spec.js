@@ -59,6 +59,7 @@ test("Fútbol Libre uses structured metadata, falls back to the mirror and serve
       eventsUpdatedAt: expect.any(Number),
       channels: [{ id: "espn-1", name: "ESPN", logo: "https://img.agenda18.com/uploads/espn.webp" }],
       diagnostics: { events: "current", channels: "current" },
+      sources: { identified: 1, pendingHosts: ["signal.invalid"], unavailable: 0 },
     });
     expect(calls).toHaveLength(3);
     expect((await handler(request)).body).toBe(first.body);
@@ -134,7 +135,11 @@ test("validates and decodes Fútbol Libre embeds during agenda refresh", async (
   }));
 
   Date.now = () => now;
-  global.fetch = async (url) => {
+  global.fetch = async (url, options) => {
+    if (options.method === "HEAD") return new Response(null, { headers: {
+      "content-type": new URL(url).pathname.toLowerCase().endsWith(".m3u8") ? "application/vnd.apple.mpegurl" : "text/html",
+      "access-control-allow-origin": "*",
+    } });
     if (url === "https://agenda18.com/agenda.json") {
       return Response.json({ data: [{ id: 13, attributes: {
         diary_description: "Liga: Local vs Visitante",

@@ -1,0 +1,70 @@
+(function (root) {
+  const aliases = new Map([
+    ["man utd", "manchester united"], ["man united", "manchester united"],
+    ["man city", "manchester city"], ["psg", "paris saint germain"],
+    ["oporto", "porto"], ["bayern munich", "bayern munchen"],
+    ["inter de milan", "inter milan"], ["atletico de madrid", "atletico madrid"],
+    ["athletic de bilbao", "athletic club"], ["river plate argentina", "river plate"],
+  ]);
+  const women = /\b(?:femenin[oa]s?|femenil|women(?: s)?|ladies|damen|frauen|feminino|feminina|fem|liga f|w)\b/g;
+  const age = /\b(?:under|sub|u)\s*(\d{2})\b/g;
+  const reserves = /\b(?:reserves?|reservas?|ii|equipo b)\b/g;
+  const youth = /\b(?:juvenil(?:es)?|youth|junior(?:es)?|academy|academia)\b/g;
+  const countries = { espana: "spain", inglaterra: "england", alemania: "germany", brasil: "brazil",
+    francia: "france", italia: "italy", "paises bajos": "netherlands", eeuu: "united states", usa: "united states" };
+
+  function fold(value) {
+    return String(value ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+      .replace(/ß/g, "ss").replace(/ø/g, "o").replace(/ł/g, "l")
+      .replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  }
+
+  function identity(name, competition = "") {
+    const label = fold(name);
+    const context = label + " " + fold(competition);
+    const female = [...context.matchAll(women)].length > 0;
+    const ages = [...context.matchAll(age)].map((match) => match[1]);
+    const reserve = [...context.matchAll(reserves)].length > 0 || /\s+b$/.test(label);
+    const junior = [...context.matchAll(youth)].length > 0;
+    const clean = label.replace(women, "").replace(age, "").replace(reserves, "").replace(youth, "").replace(/\s+b$/, "")
+      .replace(/\s+/g, " ").trim().replace(/^(?:fc|cf) | (?:fc|cf)$/g, "");
+    return { name: aliases.get(clean) || clean, division: [female ? "women" : "", ages[0] || (junior ? "youth" : ""), reserve ? "reserve" : ""].join("|") };
+  }
+
+  function sportKey(value) {
+    const name = fold(value);
+    return ({
+      "futbol": "soccer", "football": "soccer", "association football": "soccer",
+      "futbol americano": "american football", "ice hockey": "hockey", "baloncesto": "basketball",
+      "beisbol": "baseball", "voleibol": "volleyball",
+    })[name] || name;
+  }
+
+  function compatible(left, right) {
+    if (left.sport && right.sport && sportKey(left.sport) !== sportKey(right.sport)) return false;
+    const country = (value) => countries[fold(value)] || fold(value);
+    if (left.country && right.country && country(left.country) !== country(right.country)) return false;
+    return identity(left.name, left.competition).division === identity(right.name, right.competition).division;
+  }
+
+  function sameTeam(left, right) {
+    const home = identity(left.name);
+    return Boolean(home.name && home.name === identity(right.name).name && compatible(left, right));
+  }
+
+  function selectTeam(query, candidates) {
+    const unique = [...new Map(candidates.map((team) => [team.id, team])).values()];
+    const eligible = unique.filter((team) => compatible(query, team));
+    if (query.id) return { team: eligible.find((team) => team.id === query.id), pending: false };
+    const exact = eligible.filter((team) => [team.name, ...(team.aliases || [])].some((name) => sameTeam(query, { ...team, name })));
+    if (exact.length === 1) return { team: exact[0], pending: false };
+    const competition = fold(query.competition);
+    const scoped = exact.filter((team) => competition && fold(team.competition) === competition);
+    if (scoped.length === 1) return { team: scoped[0], pending: false };
+    return { team: null, pending: exact.length > 1 || unique.length > 0 };
+  }
+
+  const api = { fold, identity, sameTeam, selectTeam, sportKey };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.MundialTeamIdentity = api;
+})(globalThis);

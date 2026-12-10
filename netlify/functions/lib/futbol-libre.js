@@ -1,3 +1,5 @@
+const { publicHttps, describeMedia } = require("./provider-media");
+
 const SITES = ["https://futbollibreshoy.pe/", "https://futbollibreya.pe/"];
 const SITE_HOSTS = new Set(SITES.map((site) => new URL(site).hostname));
 const AGENDA_URL = "https://agenda18.com/agenda.json";
@@ -56,7 +58,7 @@ function getAuthorizedEmbedHosts() {
   return new Set((process.env.FUTBOL_LIBRE_EMBED_HOSTS || "").toLowerCase().split(/[\s,]+/).filter(Boolean));
 }
 
-function normalizeEmbed(value, authorizedHosts) {
+function normalizeEmbed(value, authorizedHosts, inventory, expiresAt) {
   if (typeof value !== "string") return null;
   const originalUrl = value.trim();
   const original = parseEmbedUrl(originalUrl, SITES[0]);
@@ -70,15 +72,17 @@ function normalizeEmbed(value, authorizedHosts) {
       || (!SITE_HOSTS.has(original.hostname) && !authorizedHosts.has(original.hostname))) return null;
     target = parseEmbedUrl(decodeBase64Url(tokens[0]), original);
   }
-  if (!target || !authorizedHosts.has(target.hostname)) return null;
+  if (!describeMedia(target && publicHttps(target.href), authorizedHosts, inventory)) return null;
+  if (expiresAt !== undefined && (!expiresAt || !(new Date(expiresAt).getTime() > Date.now()))) return null;
   return {
     originalUrl,
     decodedUrl: target.href,
     type: /\.m3u8$/i.test(target.pathname) ? "hls" : "embed",
+    expiresAt,
   };
 }
 
-function normalizeChannelOptions(embeds, authorizedHosts) {
+function normalizeChannelOptions(embeds, authorizedHosts, inventory) {
   if (!Array.isArray(embeds)) return [];
   const options = new Map();
   for (const entry of embeds) {
@@ -86,7 +90,7 @@ function normalizeChannelOptions(embeds, authorizedHosts) {
     const label = text(name);
     const id = Number.isSafeInteger(entry?.id) ? String(entry.id) : text(entry?.id);
     if (!id || !label) continue;
-    const embed = normalizeEmbed(embedUrl, authorizedHosts);
+    const embed = normalizeEmbed(embedUrl, authorizedHosts, inventory, entry.attributes?.expiresAt);
     const option = { id, name: label, language: text(language) };
     if (embed) option.embed = embed;
     options.set(id, option);
@@ -106,7 +110,7 @@ function toStartTime(day, time) {
   return new Date(`${date}T${hour}${hour.length === 5 ? ":00" : ""}${PERU_OFFSET}`).toISOString();
 }
 
-function normalizeAgenda(payload) {
+function normalizeAgenda(payload, inventory) {
   const items = Array.isArray(payload) ? payload : payload?.data;
   if (!Array.isArray(items)) throw new Error("futbol_libre_invalid_agenda");
 
@@ -131,7 +135,7 @@ function normalizeAgenda(payload) {
       startsAt,
       featured: data.destacado === true,
       image: publicImageUrl(region?.image?.data?.attributes?.url),
-      channelOptions: normalizeChannelOptions(data.embeds?.data, authorizedHosts),
+      channelOptions: normalizeChannelOptions(data.embeds?.data, authorizedHosts, inventory),
     });
   }
   if (items.length && !events.size) throw new Error("futbol_libre_invalid_events");
@@ -167,7 +171,7 @@ function addCatalogLogos(html, pageUrl, channels) {
   }
 }
 
-function parseCatalog(html, pageUrl) {
+function parseCatalog(html, pageUrl, inventory) {
   const authorizedHosts = getAuthorizedEmbedHosts();
   const configured = new Map();
   const structured = new Map();
@@ -178,15 +182,14 @@ function parseCatalog(html, pageUrl) {
       if (!Array.isArray(config?.canales)) continue;
 
       const player = parseEmbedUrl(text(config.reproductor), pageUrl);
-      const authorizedPlayer = player?.searchParams.has("stream") && authorizedHosts.has(player.hostname);
       for (const entry of config.canales) {
         const channel = channelFromPath(entry?.url, entry?.nombre, pageUrl);
         if (!channel) continue;
         const stream = text(entry?.stream);
-        if (stream && authorizedPlayer) {
+        if (stream && player?.searchParams.has("stream")) {
           const url = new URL(player);
           url.searchParams.set("stream", stream);
-          const embed = normalizeEmbed(url.href, authorizedHosts);
+          const embed = normalizeEmbed(url.href, authorizedHosts, inventory);
           if (embed) channel.embed = embed;
         }
         configured.set(channel.id, channel);
@@ -219,19 +222,19 @@ async function fetchPublicData(url, accept) {
   return response;
 }
 
-async function fetchAgenda() {
+async function fetchAgenda(inventory) {
   const response = await fetchPublicData(AGENDA_URL, "application/json");
   if (!/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get("content-type") || "")) {
     throw new Error("futbol_libre_invalid_content_type");
   }
-  return normalizeAgenda(await response.json());
+  return normalizeAgenda(await response.json(), inventory);
 }
 
-async function fetchCatalog() {
+async function fetchCatalog(inventory) {
   for (const site of SITES) {
     try {
       const response = await fetchPublicData(site, "text/html");
-      return parseCatalog(await response.text(), site);
+      return parseCatalog(await response.text(), site, inventory);
     } catch {
       // The second site publishes the same catalog and serves as a fallback.
     }

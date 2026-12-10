@@ -5,6 +5,7 @@ on:
     paths:
       - "index.html"
       - "script.js"
+      - "team-identity.js"
       - "styles.css"
       - "mundial.css"
       - "assets/mundial-estadio.webp"
@@ -20,6 +21,7 @@ on:
     paths:
       - "index.html"
       - "script.js"
+      - "team-identity.js"
       - "styles.css"
       - "mundial.css"
       - "assets/mundial-estadio.webp"
