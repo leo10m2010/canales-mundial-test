@@ -2496,7 +2496,7 @@ function getSimultaneousAgendaEvents(event, events) {
 function createAgendaCard(event, agendaEvents = []) {
   const status = event.statusInfo || getAgendaStatus(event);
   const servers = event.serverItems || getEventServerItems(event);
-  const playlistTitle = `Servidores de ${event.title}`;
+  const playlistTitle = `Señales de ${event.title}`;
   const card = createElement("article", `match-card event-card is-${status.key} is-${event.displayMode || "title"}`);
   card.dataset.eventId = event.id;
   applyEventPalette(card, event);
@@ -2617,12 +2617,12 @@ function createEventSummary(event, status) {
     const sourceMeta = createElement("div", "event-source-meta");
     const languages = Array.from(new Set(servers.map((server) => server.language).filter(Boolean)));
     const qualities = Array.from(new Set(servers.map((server) => server.quality).filter(Boolean)));
+    sourceMeta.append(...(event.providers || []).map(createProviderBadge));
     if (servers.length) sourceMeta.append(
       createElement("span", "", `${servers.length} fuente${servers.length === 1 ? "" : "s"}`),
       createElement("span", "", languages.join(" / ") || "Idioma variable"),
       createElement("span", "", qualities.join(" / ") || "Calidad variable"),
     );
-    for (const provider of event.providers || []) sourceMeta.append(createElement("span", "", provider));
     summary.append(sourceMeta);
   }
 
@@ -3422,6 +3422,13 @@ function createElement(tagName, className, text) {
   return element;
 }
 
+function createProviderBadge(provider) {
+  const badge = createElement("span", "mundial-provider-badge", provider);
+  if (provider === STREAMX_PROVIDER) badge.classList.add("is-streamx");
+  if (provider === FUTBOL_LIBRE_PROVIDER) badge.classList.add("is-futbol-libre");
+  return badge;
+}
+
 function createSportIcon(iconName) {
   const safeIconName = String(iconName || "generic").replace(/[^a-z0-9-]/gi, "") || "generic";
   const wrapper = createElement("span", `sport-icon sport-icon--${safeIconName}`);
@@ -3759,16 +3766,20 @@ function createChannelButton(item, playlist = null, playlistTitle = "", showLive
   top.append(createSourceIcon(item), createFlag(item), createElement("strong", "", item.sourceName), createElement("span", "source-active-label", "En uso"));
 
   const meta = createElement("div", "meta-row");
-  [item.language, item.quality, item.type].forEach((label) => {
-    meta.append(createElement("span", "pill", label));
-  });
+  if (item.type === STREAMX_PROVIDER) meta.append(createProviderBadge(item.type));
 
   if (item.category !== STREAMX_EVENT_CATEGORY) {
     const channelKey = getChannelIdentity(item.name);
     if (channelKey && futbolLibreChannels.some((channel) => getChannelIdentity(channel.name) === channelKey)) {
-      meta.append(createElement("span", "pill", `Catálogo: ${FUTBOL_LIBRE_PROVIDER}`));
+      const catalogBadge = createProviderBadge(FUTBOL_LIBRE_PROVIDER);
+      catalogBadge.title = "Canal incluido en el catálogo de Fútbol Libre";
+      meta.append(catalogBadge);
     }
   }
+
+  [item.language, item.quality, item.type === STREAMX_PROVIDER ? "" : item.type].filter(Boolean).forEach((label) => {
+    meta.append(createElement("span", "pill", label));
+  });
 
   if (item.sourceName !== item.name) {
     meta.append(createElement("span", "pill", item.name));
@@ -3937,23 +3948,26 @@ function renderChannelSwitcher() {
   const streamxItems = getStreamxChannelItems();
   const regularItems = getRegularItems();
   const currentSourceIndex = paneState.playlist.findIndex((item) => getItemKey(item) === paneState.sourceKey);
+  const paneLabel = getPaneLabel(paneId);
+  const sourceLabel = paneState.match ? "Señal" : "Fuente";
   const headerSubtitle = paneState.playlist.length
-    ? `${currentSourceIndex >= 0 ? `Fuente ${currentSourceIndex + 1} de ` : ""}${paneState.playlist.length} · ${getPaneLabel(paneId)}`
+    ? `${currentSourceIndex >= 0 ? `${sourceLabel} ${currentSourceIndex + 1} de ` : ""}${paneState.playlist.length} · ${paneLabel}`
     : `${visibleItems.length} fuentes visibles`;
 
   dom.channelSwitcher.replaceChildren();
 
   const switcherHeader = createElement("div", "switcher-header");
   const switcherTitle = createElement("div");
-  switcherTitle.append(
-    createElement("strong", "", channelSwitcherTargetPaneId ? `Elegir ${getPaneLabel(paneId)}` : paneState.playlist.length ? `Servidores del evento · ${getPaneLabel(paneId)}` : `Canales · ${getPaneLabel(paneId)}`),
-    createElement("span", "", headerSubtitle)
-  );
+  let title = channelSwitcherTargetPaneId ? `Elegir ${paneLabel}` : `Canales · ${paneLabel}`;
+  if (paneState.match) title = "Señales del partido";
+  switcherTitle.append(createElement("strong", "", title), createElement("span", "", headerSubtitle));
   switcherHeader.append(switcherTitle);
   dom.channelSwitcher.append(switcherHeader);
 
   if (paneState.playlist.length) {
-    dom.channelSwitcher.append(createSwitcherSection(paneState.playlistTitle || "Servidores del evento", paneState.playlist, "is-event", paneState.playlist));
+    const playlistSection = createSwitcherSection(paneState.playlistTitle || "Servidores del evento", paneState.playlist, "is-event", paneState.playlist);
+    if (paneState.match) applyEventPalette(playlistSection, paneState.match);
+    dom.channelSwitcher.append(playlistSection);
   }
 
   if (streamxItems.length) {
@@ -5171,10 +5185,13 @@ function createCatalogTile(item) {
   }
   const name = item.sources?.length > 1 ? item.name : item.sourceName || item.name;
   tile.append(art, createElement("span", "mundial-channel-name", name));
-  const labels = [...(item.providers || [])];
-  if (!playable) labels.push("Solo información");
-  else if (item.sources?.length > 1) labels.push(item.sources.length + " señales");
-  if (labels.length) tile.append(createElement("span", "mundial-provider-note", labels.join(" · ")));
+  const providers = createElement("span", "mundial-provider-badges");
+  providers.append(...(item.providers || []).map(createProviderBadge));
+  if (!playable) providers.append(createElement("span", "mundial-provider-note", "Solo información"));
+  else if (item.sources?.length > 1) {
+    providers.append(createElement("span", "mundial-provider-note", item.sources.length + " señales"));
+  }
+  if (providers.childElementCount) tile.append(providers);
   return tile;
 }
 
@@ -5195,7 +5212,11 @@ function createEventTile(event) {
   caption.append(createElement("span", "", state.key === "upcoming"
     ? getEventTimingText(event, state)
     : cleanText(event.leagueName || event.sportName)));
-  if (event.providers?.length) caption.append(createElement("span", "mundial-provider-note", event.providers.join(" · ")));
+  if (event.providers?.length) {
+    const providers = createElement("span", "mundial-provider-badges");
+    providers.append(...event.providers.map(createProviderBadge));
+    caption.append(providers);
+  }
   tile.append(art, caption);
   tile.addEventListener("click", () => openEventDetail(event));
   return tile;
@@ -5310,9 +5331,11 @@ function openEventDetail(event) {
   }
   content.append(title, createElement("p", "mundial-hero-league", cleanText(event.leagueName || event.sportName)));
   if (event.providers?.length) {
-    const labels = [...event.providers];
-    if (event.metadataOnly) labels.push("Solo información");
-    content.append(createElement("p", "mundial-provider-note", labels.join(" · ")));
+    applyEventPalette(hero, event);
+    const providers = createElement("div", "mundial-provider-badges");
+    providers.append(...event.providers.map(createProviderBadge));
+    if (event.metadataOnly) providers.append(createElement("span", "mundial-provider-note", "Solo información"));
+    content.append(providers);
   }
   const actions = createElement("div", "bb-actions");
   if (servers.length) {
@@ -5335,7 +5358,7 @@ function openEventDetail(event) {
       const label = signal.sourceName === "Servidor" ? "Señal " + (index + 1) : signal.sourceName;
       const option = createElement("button", "mundial-secondary", label);
       option.type = "button";
-      option.append(createElement("span", "mundial-provider-note", signal.type));
+      option.append(createProviderBadge(signal.type));
       option.addEventListener("click", () => playEventSignal(event, signal));
       list.append(option);
     });

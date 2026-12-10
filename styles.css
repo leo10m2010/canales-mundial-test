@@ -564,6 +564,7 @@ body.is-scene-transitioning > .player > :not(.scene-transition) {
 .agenda-view-head {
   display: grid;
   gap: 4px;
+  text-align: center;
 }
 
 .agenda-view-head h2 {
@@ -1545,10 +1546,16 @@ kbd {
 }
 
 .agenda-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
+  --agenda-gap: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--agenda-gap);
   overflow-anchor: none;
+}
+
+.agenda-grid > .event-card {
+  flex: 0 0 calc((100% - var(--agenda-gap)) / 2);
 }
 
 .match-card {
@@ -3021,13 +3028,14 @@ textarea:focus {
   top: -14px;
   z-index: 1;
   display: flex;
-  justify-content: space-between;
+  justify-content: center;
   align-items: center;
   gap: 12px;
   margin: -14px -14px 0;
   padding: 16px 14px 12px;
   background: linear-gradient(rgba(0, 0, 0, 0.94), rgba(0, 0, 0, 0.68));
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  text-align: center;
 }
 
 .switcher-header strong {
@@ -3080,6 +3088,7 @@ textarea:focus {
   font-family: var(--font-base);
   font-size: 0.7rem;
   letter-spacing: 0.12em;
+  text-align: center;
   text-transform: uppercase;
 }
 
@@ -3140,6 +3149,7 @@ textarea:focus {
 }
 
 .channel-switcher button.is-active {
+  --provider-surface: var(--signal);
   color: var(--black);
   background: var(--signal);
   border-color: var(--signal);
@@ -3243,6 +3253,7 @@ textarea:focus {
   }
 
   .channel-switcher button:hover {
+    --provider-surface: var(--signal);
     color: var(--black);
     background: var(--signal);
     border-color: var(--signal);
@@ -3320,10 +3331,6 @@ body.is-tv-mode .custom-embed {
   display: none;
 }
 
-body.is-tv-mode .agenda-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 body.is-tv-mode .match-card {
   padding: 18px;
   border-radius: 30px;
@@ -3373,8 +3380,8 @@ body.is-tv-mode .watch-button {
     flex: 1;
   }
 
-  .agenda-grid {
-    grid-template-columns: 1fr;
+  .agenda-grid > .event-card {
+    flex-basis: 100%;
   }
 
   .top-tabs {
@@ -3677,8 +3684,7 @@ body.is-tv-mode .watch-button {
     padding: calc(32px + var(--safe-top)) 0 calc(34px + var(--safe-bottom));
   }
 
-  body.is-tv-mode .hero,
-  body.is-tv-mode .agenda-grid {
+  body.is-tv-mode .hero {
     grid-template-columns: 1fr;
   }
 
@@ -3804,6 +3810,7 @@ body.is-tv-mode .watch-button {
 
 .event-card {
   isolation: isolate;
+  grid-template-rows: auto 1fr;
   gap: 24px;
   min-height: 330px;
   padding: 24px 25px 25px;
@@ -3944,9 +3951,11 @@ body.is-tv-mode .watch-button {
 
 .event-card-body {
   display: grid;
-  grid-template-columns: 132px minmax(0, 1fr);
-  gap: 22px;
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  align-items: start;
+  gap: 16px;
+  text-align: center;
 }
 
 .event-card-visual {
@@ -4001,6 +4010,7 @@ body.is-tv-mode .watch-button {
 .event-card-visual.is-teams,
 .event-card-visual.is-individual {
   width: 156px;
+  height: 96px;
   background: transparent;
   border-color: transparent;
   box-shadow: none;
@@ -4095,6 +4105,7 @@ body.is-tv-mode .watch-button {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 9px;
   margin-top: 12px;
   color: rgba(219, 219, 226, 0.58);
@@ -4122,6 +4133,7 @@ body.is-tv-mode .watch-button {
 .event-timing {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 9px;
   margin-top: 17px;
   color: rgba(226, 226, 232, 0.7);
@@ -4154,11 +4166,12 @@ body.is-tv-mode .watch-button {
 .event-source-meta {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 7px;
   margin-top: 13px;
 }
 
-.event-source-meta span {
+.event-source-meta span:not(.mundial-provider-badge) {
   padding: 4px 8px;
   color: rgba(255, 255, 255, 0.52);
   background: rgba(255, 255, 255, 0.045);
@@ -4204,6 +4217,7 @@ body.is-tv-mode .watch-button {
 .event-photo-credits {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 10px;
   margin-top: 10px;
 }
@@ -4227,7 +4241,7 @@ body.is-tv-mode .watch-button {
 
 .event-card .event-card-action .watch-button {
   min-height: 62px;
-  padding: 8px 18px 8px 10px;
+  padding: 8px 12px;
   color: #fff;
   background:
     linear-gradient(135deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.025)),
@@ -4356,8 +4370,7 @@ body.is-tv-mode .watch-button {
   }
 
   .event-card-body {
-    grid-template-columns: 92px minmax(0, 1fr);
-    gap: 18px;
+    gap: 14px;
   }
 
   .event-card-visual,
@@ -4400,7 +4413,6 @@ body.is-tv-mode .watch-button {
 
   .event-card .event-card-action .watch-button {
     min-height: 58px;
-    padding-right: 18px;
   }
 
   .watch-button-icon {
@@ -4414,15 +4426,15 @@ body.is-tv-mode .watch-button {
     padding: 17px;
   }
 
+  .event-card .match-league {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .event-card .match-status {
     min-height: 32px;
     padding: 0 11px;
     font-size: 0.58rem;
-  }
-
-  .event-card-body {
-    grid-template-columns: 72px minmax(0, 1fr);
-    gap: 14px;
   }
 
   .event-card-visual,

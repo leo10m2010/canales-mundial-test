@@ -74,6 +74,7 @@ test("keeps the agenda and real logo URLs while navigating, searching and openin
   await page.locator("#savedEvents").getByRole("button", { name: /Lima FC vs Puerto FC/ }).click();
   await page.getByRole("button", { name: "Señal alternativa" }).click();
   await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=liga-2/);
+  if (testInfo.project.name === "tv") await page.mouse.move(4, 4);
   await page.getByRole("button", { name: "Opciones" }).click();
   await expect(page.getByRole("button", { name: "Reintentar fuente" })).toBeVisible();
   await page.keyboard.press("Escape");

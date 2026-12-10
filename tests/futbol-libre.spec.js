@@ -185,7 +185,10 @@ test("unifies metadata and keeps playback inside the existing provider", async (
       sports: [{ name: "Fútbol", leagues: [{ name: "Champions League", events: [{
         id: "match-44", title: "Liverpool vs Porto", homeTeam: "Liverpool", awayTeam: "Porto",
         status: "live", time: date.toISOString(),
-        servers: [{ name: "Señal principal", url: `${streamx}/live1.php?stream=partido` }],
+        servers: [
+          { name: "Señal principal", url: `${streamx}/live1.php?stream=partido` },
+          { name: "Señal alternativa", url: `${streamx}/live1.php?stream=partido-alterno` },
+        ],
       }] }] }],
     } });
     if (path.endsWith("/streamx-channels")) return route.fulfill({ json: { streamxOrigin: streamx, channels: [
@@ -213,40 +216,61 @@ test("unifies metadata and keeps playback inside the existing provider", async (
   const cards = page.locator("#agendaGrid .event-card");
   await expect(cards).toHaveCount(2);
   const match = cards.filter({ hasText: "Liverpool vs Porto" });
-  await expect(match.getByText("StreamX-HD", { exact: true })).toBeVisible();
-  await expect(match.getByText("Fútbol Libre", { exact: true })).toBeVisible();
+  await expect(match.locator(".mundial-provider-badge")).toHaveText(["StreamX-HD", "Fútbol Libre"]);
   await expect(match.getByText("1 canal anunciado")).toBeVisible();
   await match.getByRole("button", { name: "Liverpool vs Porto" }).click();
   await expect(page.getByRole("heading", { name: "Canales anunciados por Fútbol Libre" })).toBeVisible();
   await expect(page.locator("#eventDetail").getByText("ESPN 2 · Español")).toBeVisible();
+  const detailSignals = page.locator("#eventDetail .mundial-signal-list");
+  await expect(detailSignals.getByRole("button")).toHaveCount(2);
   await expect(page.locator("#eventDetail").getByRole("button", { name: "Ver partido" })).toBeVisible();
   await page.locator("#eventDetail").getByRole("button", { name: "Atrás" }).click();
   const metadata = cards.filter({ hasText: "Antofagasta vs San Luis" });
   await expect(metadata.getByText("PROGRAMADO", { exact: true })).toBeVisible();
+  await expect(metadata.locator(".mundial-provider-badge")).toHaveText("Fútbol Libre");
   await expect(metadata.getByRole("button", { name: "Solo información" })).toBeDisabled();
   await metadata.getByRole("button", { name: "Antofagasta vs San Luis" }).click();
-  await expect(page.locator("#eventDetail").getByText("Fútbol Libre · Solo información")).toBeVisible();
+  await expect(page.locator("#eventDetail").getByText("Fútbol Libre", { exact: true })).toBeVisible();
+  await expect(page.locator("#eventDetail").getByText("Solo información")).toBeVisible();
   await expect(page.locator("#eventDetail").getByText("DSports · Español")).toBeVisible();
   await expect(page.locator("#eventDetail").getByRole("button", { name: /Ver partido|Ver señal/ })).toHaveCount(0);
+
+  const switcher = page.locator("#channelSwitcher");
+  await nav.getByRole("button", { name: "Agenda" }).click();
+  await match.getByRole("button", { name: "Ver transmisión" }).click();
+  await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=partido$/);
+  await page.locator("#channelsButton").click();
+  await expect(switcher.getByText("Señales del partido", { exact: true })).toBeVisible();
+  await expect(switcher.getByText("Señal 1 de 2 · Ventana 1")).toBeVisible();
+  const matchSignals = switcher.locator(".is-event");
+  await expect(matchSignals.getByRole("button")).toHaveCount(2);
+  await matchSignals.getByRole("button", { name: /Señal alternativa/ }).click();
+  await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=partido-alterno$/);
+  await page.locator("#channelsButton").click();
+  await expect(switcher.getByText("Señal 2 de 2 · Ventana 1")).toBeVisible();
+  await page.locator("#closeButton").click();
+  await page.locator("#closeButton").click();
 
   await nav.getByRole("button", { name: "Canales" }).click();
   const catalog = page.locator("#presetGroups");
   await expect(catalog.locator(".mundial-channel")).toHaveCount(3);
-  await expect(catalog.getByText("StreamX-HD · Fútbol Libre · 2 señales")).toBeVisible();
-  await expect(catalog.getByRole("button", { name: /DSports Plus/ }).locator("img")).toHaveAttribute("src", /\/icon\.svg$/);
-  await expect(catalog.getByRole("article").getByText("Canal local")).toBeVisible();
+  const sharedChannel = catalog.getByRole("button", { name: /DSports Plus/ });
+  await expect(sharedChannel.locator(".mundial-provider-badge")).toHaveText(["StreamX-HD", "Fútbol Libre"]);
+  await expect(sharedChannel.getByText("2 señales")).toBeVisible();
+  await expect(sharedChannel.locator("img")).toHaveAttribute("src", /\/icon\.svg$/);
+  const catalogOnly = catalog.getByRole("article").filter({ hasText: "Canal local" });
+  await expect(catalogOnly.locator(".mundial-provider-badge")).toHaveText("Fútbol Libre");
+  await expect(catalogOnly.getByText("Solo información")).toBeVisible();
   await expect(catalog.getByRole("article").locator(".mundial-channel-placeholder svg")).toBeVisible();
   await expect(catalog.getByRole("button", { name: /Canal local/ })).toHaveCount(0);
-  await catalog.getByRole("button", { name: /DSports Plus/ }).click();
+  await sharedChannel.click();
   await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=dsports-1/);
   await page.getByRole("button", { name: "Canales", exact: true }).click();
-  const switcher = page.locator("#channelSwitcher");
   const alternate = switcher.locator(".is-event").getByRole("button", { name: /DSports\+ móvil/ });
-  await expect(alternate.getByText("StreamX-HD", { exact: true })).toBeVisible();
-  await expect(alternate.getByText("Catálogo: Fútbol Libre", { exact: true })).toBeVisible();
-  await expect(switcher.getByRole("button", { name: /ESPN 4/ }).getByText("Catálogo: Fútbol Libre")).toHaveCount(0);
+  await expect(alternate.locator(".mundial-provider-badge")).toHaveText(["StreamX-HD", "Fútbol Libre"]);
+  await expect(switcher.getByRole("button", { name: /ESPN 4/ }).locator(".mundial-provider-badge")).toHaveText("StreamX-HD");
   await expect(switcher.getByRole("button", { name: /Canal local/ })).toHaveCount(0);
   await alternate.click();
   await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=dsports-2/);
-  expect(origins).toEqual([streamx, streamx]);
+  expect(origins).toEqual([streamx, streamx, streamx, streamx]);
 });
