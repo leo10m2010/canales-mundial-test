@@ -58,6 +58,7 @@ test("Fútbol Libre uses structured metadata, falls back to the mirror and serve
       }],
       eventsUpdatedAt: expect.any(Number),
       channels: [{ id: "espn-1", name: "ESPN", logo: "https://img.agenda18.com/uploads/espn.webp" }],
+      diagnostics: { events: "current", channels: "current" },
     });
     expect(calls).toHaveLength(3);
     expect((await handler(request)).body).toBe(first.body);
@@ -65,7 +66,7 @@ test("Fútbol Libre uses structured metadata, falls back to the mirror and serve
 
     unavailable = true;
     const stale = await handler({ ...request, queryStringParameters: { refresh: "1" } });
-    expect(stale.body).toBe(first.body);
+    expect(JSON.parse(stale.body)).toEqual({ ...JSON.parse(first.body), diagnostics: { events: "stale", channels: "stale" } });
     expect(stale.headers["cache-control"]).toBe("no-store");
     expect(calls).toHaveLength(6);
   } finally {
@@ -142,7 +143,7 @@ test("validates and decodes Fútbol Libre embeds during agenda refresh", async (
         embeds: { data: embeds },
       } }] });
     }
-    return new Response('<script>window.SITIO = {"canales":[{"nombre":"ESPN","url":"/en-vivo/espn/"}]};</script>');
+    return new Response('<script>window.SITIO = {"reproductor":"https://player.example/channel?stream=","canales":[{"nombre":"ESPN","url":"/en-vivo/espn/","stream":"espn"}]};</script>');
   };
 
   try {
@@ -150,6 +151,7 @@ test("validates and decodes Fútbol Libre embeds during agenda refresh", async (
     const first = await handler(request);
     expect(first.statusCode).toBe(200);
     expect(JSON.parse(first.body).events[0].channelOptions).toEqual(metadata);
+    expect(JSON.parse(first.body).channels).toEqual([{ id: "espn", name: "ESPN" }]);
 
     process.env.FUTBOL_LIBRE_EMBED_HOSTS = "PLAYER.EXAMPLE, futbollibreshoy.pe";
     now += 59_999;
@@ -160,6 +162,12 @@ test("validates and decodes Fútbol Libre embeds during agenda refresh", async (
     expect(refreshed.statusCode).toBe(200);
     expect(JSON.parse(refreshed.body).events[0].channelOptions).toEqual(metadata.map((option, index) =>
       approved[index] ? { ...option, embed: approved[index] } : option));
+
+    const reloaded = await handler({ ...request, queryStringParameters: { refresh: "1" } });
+    const catalogUrl = "https://player.example/channel?stream=espn";
+    expect(JSON.parse(reloaded.body).channels).toEqual([{
+      id: "espn", name: "ESPN", embed: { originalUrl: catalogUrl, decodedUrl: catalogUrl, type: "embed" },
+    }]);
   } finally {
     global.fetch = originalFetch;
     Date.now = originalNow;
@@ -199,7 +207,7 @@ test("unifies metadata and keeps playback inside the existing provider", async (
     if (path.endsWith("/futbol-libre")) return route.fulfill({ json: { events: [
       { id: "93", title: "Liverpool vs Oporto", league: "UEFA Champions League", sport: "futbol", startsAt: date.toISOString(),
         channelOptions: [{ id: "32", name: "ESPN 2", language: "Español",
-          embed: { originalUrl: "/embed/eventos.html?r=test", decodedUrl: "https://signal.invalid/", type: "embed" } }] },
+          embed: { originalUrl: "/embed/eventos.html?r=test", decodedUrl: "https://signal.invalid/video.m3u8", type: "embed" } }] },
       { id: "94", title: "Antofagasta vs San Luis", league: "Primera B", sport: "futbol", startsAt: date.toISOString(),
         servers: [{ url: "https://signal.invalid/" }],
         channelOptions: [{ id: "33", name: "DSports", language: "Español" }] },
@@ -216,6 +224,13 @@ test("unifies metadata and keeps playback inside the existing provider", async (
   const cards = page.locator("#agendaGrid .event-card");
   await expect(cards).toHaveCount(2);
   const match = cards.filter({ hasText: "Liverpool vs Porto" });
+  const agendaFilters = page.getByRole("group", { name: "Filtrar agenda por proveedor" });
+  await agendaFilters.getByRole("button", { name: "StreamX-HD", exact: true }).click();
+  await expect(cards).toHaveCount(1);
+  await agendaFilters.getByRole("button", { name: "Fútbol Libre", exact: true }).click();
+  await expect(cards).toHaveCount(2);
+  await page.getByText("Estado de los proveedores", { exact: true }).click();
+  await expect(page.locator("#providerStatus li").filter({ hasText: "Fútbol Libre" })).toContainText("Fuentes habilitadas: 0");
   await expect(match.locator(".mundial-provider-badge")).toHaveText(["StreamX-HD", "Fútbol Libre"]);
   await expect(match.getByText("1 canal anunciado")).toBeVisible();
   await match.getByRole("button", { name: "Liverpool vs Porto" }).click();
@@ -254,8 +269,12 @@ test("unifies metadata and keeps playback inside the existing provider", async (
   await nav.getByRole("button", { name: "Canales" }).click();
   const catalog = page.locator("#presetGroups");
   await expect(catalog.locator(".mundial-channel")).toHaveCount(3);
+  const channelProviderFilters = page.getByRole("group", { name: "Filtrar canales por proveedor" });
+  await channelProviderFilters.getByRole("button", { name: "Fútbol Libre", exact: true }).click();
+  await expect(catalog.locator(".mundial-channel")).toHaveCount(2);
+  await channelProviderFilters.getByRole("button", { name: "Todos los proveedores" }).click();
   const sharedChannel = catalog.getByRole("button", { name: /DSports Plus/ });
-  await expect(sharedChannel.locator(".mundial-provider-badge")).toHaveText(["StreamX-HD", "Fútbol Libre"]);
+  await expect(sharedChannel.locator(".mundial-provider-badge")).toHaveText("StreamX-HD");
   await expect(sharedChannel.getByText("2 señales")).toBeVisible();
   await expect(sharedChannel.locator("img")).toHaveAttribute("src", /\/icon\.svg$/);
   const catalogOnly = catalog.getByRole("article").filter({ hasText: "Canal local" });
@@ -267,10 +286,98 @@ test("unifies metadata and keeps playback inside the existing provider", async (
   await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=dsports-1/);
   await page.getByRole("button", { name: "Canales", exact: true }).click();
   const alternate = switcher.locator(".is-event").getByRole("button", { name: /DSports\+ móvil/ });
-  await expect(alternate.locator(".mundial-provider-badge")).toHaveText(["StreamX-HD", "Fútbol Libre"]);
+  await expect(alternate.locator(".mundial-provider-badge")).toHaveText("StreamX-HD");
+  await expect(switcher.locator(".mundial-provider-badge.is-futbol-libre")).toHaveCount(0);
   await expect(switcher.getByRole("button", { name: /ESPN 4/ }).locator(".mundial-provider-badge")).toHaveText("StreamX-HD");
   await expect(switcher.getByRole("button", { name: /Canal local/ })).toHaveCount(0);
   await alternate.click();
   await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=dsports-2/);
   expect(origins).toEqual([streamx, streamx, streamx, streamx]);
+});
+
+test("switches between approved providers for the same channel and match", async ({ page }, testInfo) => {
+  const date = new Date("2026-12-09T20:00:00Z");
+  const streamx = "https://streamxhd1.com";
+  const player = "https://player.example";
+  const channelUrl = player + "/channel/espn";
+  const matchUrl = player + "/event/espn";
+  const embed = (url) => ({ originalUrl: url, decodedUrl: url, type: "embed" });
+  const playerPage = (route) => route.fulfill({ contentType: "text/html", body: "<title>Reproductor de prueba</title>" });
+  await page.clock.setFixedTime(date);
+  await page.route(`${player}/**`, playerPage);
+  await page.route("**/live1.php?stream=**", playerPage);
+  await page.route("**/.netlify/functions/**", (route) => {
+    const path = new URL(route.request().url()).pathname.split("/").at(-1);
+    if (path === "streamx-events") return route.fulfill({ json: {
+      streamxOrigin: streamx,
+      sports: [{ name: "Fútbol", leagues: [{ name: "Champions League", events: [{
+        id: "match", title: "Liverpool vs Porto", homeTeam: "Liverpool", awayTeam: "Porto",
+        status: "live", time: date.toISOString(),
+        servers: [{ name: "ESPN", url: streamx + "/live1.php?stream=match" }],
+      }] }] }],
+    } });
+    if (path === "streamx-channels") return route.fulfill({ json: {
+      streamxOrigin: streamx, channels: [{ id: "espn", name: "ESPN", category: "Deportes" }],
+    } });
+    if (path === "futbol-libre") return route.fulfill({ json: {
+      events: [{
+        id: "match-fl", title: "Liverpool vs Oporto", league: "Champions League", sport: "futbol",
+        startsAt: date.toISOString(),
+        channelOptions: [{ id: "espn-fl", name: "ESPN", language: "Español", embed: embed(matchUrl) }],
+      }],
+      channels: [{ id: "espn-1", name: "ESPN", embed: embed(channelUrl) }],
+    } });
+    return route.fulfill({ json: {} });
+  });
+
+  await page.goto(`/?mode=${testInfo.project.name === "tv" ? "tv" : "pc"}`);
+  const nav = page.getByRole("navigation", { name: "Navegación principal" });
+  const frame = page.locator("#playerStage iframe");
+  const switcher = page.locator("#channelSwitcher");
+  const currentPlaylist = switcher.locator(".is-event");
+  const openSwitcher = async () => {
+    if (testInfo.project.name === "tv") await page.mouse.move(4, 4);
+    await page.locator("#channelsButton").click();
+  };
+
+  await nav.getByRole("button", { name: "Canales" }).click();
+  const channels = page.locator("#presetGroups .mundial-channel");
+  await expect(channels).toHaveCount(1);
+  await expect(channels.locator(".mundial-provider-badge")).toHaveText(["StreamX-HD", "Fútbol Libre"]);
+  expect(await page.evaluate(() => getCatalogItems()[0].providerIds)).toEqual({
+    "StreamX-HD": ["espn"], "Fútbol Libre": ["espn-1"],
+  });
+  await channels.click();
+  await expect(frame).toHaveAttribute("src", /stream=espn$/);
+  await openSwitcher();
+  await expect(switcher.getByText("Fútbol Libre 24/7")).toBeVisible();
+  await expect(currentPlaylist.getByRole("button")).toHaveCount(2);
+  const playbackFilters = switcher.getByRole("group", { name: "Filtrar fuentes de reproducción por proveedor" });
+  await playbackFilters.getByRole("button", { name: "Fútbol Libre", exact: true }).click();
+  await expect(currentPlaylist.getByRole("button")).toHaveCount(1);
+  await playbackFilters.getByRole("button", { name: "Todas las fuentes" }).click();
+  await expect(currentPlaylist.getByRole("button")).toHaveCount(2);
+  await currentPlaylist.getByRole("button", { name: /Fútbol Libre/ }).click();
+  await expect(frame).toHaveAttribute("src", channelUrl);
+  await openSwitcher();
+  await currentPlaylist.getByRole("button", { name: /StreamX-HD/ }).click();
+  await expect(frame).toHaveAttribute("src", /stream=espn$/);
+  if (testInfo.project.name === "tv") await page.mouse.move(5, 5);
+  await page.locator("#closeButton").click();
+
+  await nav.getByRole("button", { name: "Agenda" }).click();
+  const cards = page.locator("#agendaGrid .event-card");
+  await expect(cards).toHaveCount(1);
+  expect(await page.evaluate(() => mergeFutbolLibreEvents()[0].providerIds)).toEqual({
+    "StreamX-HD": ["match"], "Fútbol Libre": ["match-fl"],
+  });
+  await cards.getByRole("button", { name: "Liverpool vs Porto" }).click();
+  const matchSignals = page.locator("#eventDetail .mundial-signal-list");
+  await expect(matchSignals.getByRole("button")).toHaveCount(2);
+  await matchSignals.getByRole("button", { name: /Fútbol Libre/ }).click();
+  await expect(frame).toHaveAttribute("src", matchUrl);
+  await openSwitcher();
+  await expect(currentPlaylist.getByRole("button")).toHaveCount(2);
+  await currentPlaylist.getByRole("button", { name: /StreamX-HD/ }).click();
+  await expect(frame).toHaveAttribute("src", /stream=match$/);
 });

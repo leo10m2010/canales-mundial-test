@@ -43,11 +43,12 @@ El embed manual acepta URLs directas o iframes con `src`.
 - Directorio de dominios activos: `streamveri.xyz`.
 - Canales por evento: dominio StreamX-HD activo + `/eventos.json`.
 - Canales 24/7: dominio StreamX-HD activo + `/canales/canales.json`.
-- Fútbol Libre complementa la misma agenda y la misma biblioteca. Las coincidencias conservan la ficha y las señales de StreamX-HD y muestran ambos proveedores de datos.
+- Fútbol Libre complementa la misma agenda y biblioteca. Un evento o canal compartido conserva una sola ficha. El selector del reproductor muestra una opción por señal y distingue el proveedor de cada una.
 - El adaptador de Fútbol Libre toma los horarios del JSON que usa el sitio, en hora peruana, y el catálogo de los datos estructurados de su portada. La agenda se actualiza cada 60 segundos y usa los últimos datos válidos ante errores. Si falla el catálogo principal, prueba `futbollibreya.pe`.
-- Los detalles del evento muestran los nombres e idiomas anunciados en Agenda18 como información, sin usar los embeds del feed como señales.
 - `FUTBOL_LIBRE_EMBED_HOSTS` admite dominios autorizados separados por comas o espacios. Al refrescar la agenda, la función resuelve las rutas relativas y decodifica el parámetro Base64 `r` cuando existe. El campo `embed` de cada opción válida conserva la URL original y la resuelta. Una ruta que termina en `.m3u8` se clasifica como `hls`. Si falta la lista o la URL falla la validación, la opción conserva su nombre e idioma.
-- Las entradas exclusivas de Fútbol Libre se muestran como información. El adaptador incluye los logos públicos del catálogo. Para incorporar sus señales hace falta un reproductor compatible con Mundial+ y autorización del titular.
+- Configura `FUTBOL_LIBRE_EMBED_HOSTS` en Netlify con los dominios exactos cuyo operador haya autorizado el uso en Mundial+. Los reproductores HTML se abren en un iframe. HLS usa video nativo o hls.js, requiere que el origen permita cargar la lista y sus segmentos desde Mundial+ y funciona en ambas ventanas del reproductor. Para los canales 24/7, el adaptador usa el reproductor y los identificadores de canal que publica el catálogo.
+- Los detalles del evento muestran los nombres e idiomas anunciados en Agenda18. Los canales sin señal autorizada se conservan como información y el catálogo incluye sus logos públicos.
+- Agenda y Canales permiten filtrar por origen de los datos. El filtro del reproductor muestra los proveedores con señales habilitadas. **Estado de los proveedores**, al pie de la agenda, muestra si cada feed está actualizado, usa datos anteriores o no responde.
 - La biblioteca conserva el logo del proveedor cuando está disponible y complementa los canales con imágenes del [índice de logos de IPTV-org](https://github.com/iptv-org/api#logos). Los canales sin imagen usan un icono de pantalla.
 - Marcadores adicionales: `thesportsdb.com/api/v1/json/123/eventsday.php`.
 - Puedes definir `THESPORTSDB_API_KEY` en Netlify; si no existe se usa la key publica `123`.

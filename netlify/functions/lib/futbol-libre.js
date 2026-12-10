@@ -52,6 +52,10 @@ function decodeBase64Url(value) {
   return Buffer.from(decoded, "utf8").equals(bytes) ? decoded : "";
 }
 
+function getAuthorizedEmbedHosts() {
+  return new Set((process.env.FUTBOL_LIBRE_EMBED_HOSTS || "").toLowerCase().split(/[\s,]+/).filter(Boolean));
+}
+
 function normalizeEmbed(value, authorizedHosts) {
   if (typeof value !== "string") return null;
   const originalUrl = value.trim();
@@ -106,8 +110,7 @@ function normalizeAgenda(payload) {
   const items = Array.isArray(payload) ? payload : payload?.data;
   if (!Array.isArray(items)) throw new Error("futbol_libre_invalid_agenda");
 
-  const authorizedHosts = new Set((process.env.FUTBOL_LIBRE_EMBED_HOSTS || "")
-    .toLowerCase().split(/[\s,]+/).filter(Boolean));
+  const authorizedHosts = getAuthorizedEmbedHosts();
   const events = new Map();
   for (const item of items) {
     const data = item?.attributes || item;
@@ -165,16 +168,28 @@ function addCatalogLogos(html, pageUrl, channels) {
 }
 
 function parseCatalog(html, pageUrl) {
+  const authorizedHosts = getAuthorizedEmbedHosts();
   const configured = new Map();
   const structured = new Map();
   for (const [, attributes, body] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
-    const config = body.match(/^\s*window\.SITIO\s*=\s*([\s\S]*?)\s*;?\s*$/)?.[1];
-    if (config) {
-      const channels = parseJson(config)?.canales;
-      if (!Array.isArray(channels)) continue;
-      for (const entry of channels) {
+    const configJson = body.match(/^\s*window\.SITIO\s*=\s*([\s\S]*?)\s*;?\s*$/)?.[1];
+    if (configJson) {
+      const config = parseJson(configJson);
+      if (!Array.isArray(config?.canales)) continue;
+
+      const player = parseEmbedUrl(text(config.reproductor), pageUrl);
+      const authorizedPlayer = player?.searchParams.has("stream") && authorizedHosts.has(player.hostname);
+      for (const entry of config.canales) {
         const channel = channelFromPath(entry?.url, entry?.nombre, pageUrl);
-        if (channel) configured.set(channel.id, channel);
+        if (!channel) continue;
+        const stream = text(entry?.stream);
+        if (stream && authorizedPlayer) {
+          const url = new URL(player);
+          url.searchParams.set("stream", stream);
+          const embed = normalizeEmbed(url.href, authorizedHosts);
+          if (embed) channel.embed = embed;
+        }
+        configured.set(channel.id, channel);
       }
     } else if (/\btype\s*=\s*["']application\/ld\+json["']/i.test(attributes)) {
       const data = parseJson(body);

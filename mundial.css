@@ -344,6 +344,18 @@
   color: var(--mundial-paper);
 }
 
+.mundial-provider-status {
+  width: fit-content;
+  max-width: 100%;
+  margin: 24px auto 0;
+  color: var(--mundial-dim);
+  font-size: 0.82rem;
+}
+
+.mundial-provider-status summary { cursor: pointer; text-align: center; }
+.mundial-provider-status ul { display: grid; gap: 8px; padding: 0; list-style: none; }
+.mundial-provider-status li { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 6px; text-align: center; }
+
 .mundial-channel-grid,
 .mundial-saved-grid,
 .mundial-search-results {
@@ -636,6 +648,8 @@ button.mundial-channel:is(:hover, :focus-visible) .mundial-channel-art { border-
   right: max(14px, var(--safe-right));
   bottom: calc(82px + var(--safe-bottom));
 }
+
+.channel-switcher .mundial-playback-filters button { min-height: 44px; padding: 4px 8px; }
 
 @media (max-width: 680px) {
   .mundial-nav { grid-template-columns: 1fr auto; gap: 2px 8px; }

@@ -8,6 +8,7 @@ test-results/
 
 # Build outputs
 dist/
+assets/vendor/
 build/
 android-tv/.gradle/
 android-tv/**/build/

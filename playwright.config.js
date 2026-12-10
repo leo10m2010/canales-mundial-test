@@ -35,7 +35,7 @@ module.exports = defineConfig({
     },
   ],
   webServer: {
-    command: "node tests/server.js",
+    command: "npm run build && node tests/server.js",
     url: "http://127.0.0.1:4173",
     reuseExistingServer: !process.env.CI,
   },

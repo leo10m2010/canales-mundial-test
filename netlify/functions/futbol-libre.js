@@ -29,6 +29,11 @@ async function loadMetadata(cache, refresh) {
   return cache.pending;
 }
 
+function getStatus(result) {
+  if (!result.value) return "unavailable";
+  return result.fresh ? "current" : "stale";
+}
+
 exports.handler = async (event) => {
   const headers = { ...HEADERS, "cache-control": "no-store" };
   if (event.httpMethod === "OPTIONS") return { statusCode: 204, headers, body: "" };
@@ -46,7 +51,10 @@ exports.handler = async (event) => {
     loadMetadata(CACHE.channels, refresh),
   ]);
   if (!events.value && !channels.value) {
-    return { statusCode: 502, headers, body: JSON.stringify({ error: "futbol_libre_unavailable" }) };
+    return {
+      statusCode: 502, headers,
+      body: JSON.stringify({ error: "futbol_libre_unavailable", diagnostics: { events: "unavailable", channels: "unavailable" } }),
+    };
   }
   if (events.fresh && channels.fresh) {
     headers["cache-control"] = "public, max-age=0, s-maxage=60, stale-while-revalidate=120";
@@ -58,6 +66,7 @@ exports.handler = async (event) => {
       events: events.value,
       eventsUpdatedAt: events.value ? events.loadedAt : null,
       channels: channels.value,
+      diagnostics: { events: getStatus(events), channels: getStatus(channels) },
     }),
   };
 };

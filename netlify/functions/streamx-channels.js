@@ -103,7 +103,7 @@ exports.handler = async (event) => {
           "x-cache": "stale",
           age: String(Math.floor((Date.now() - cachedAt) / 1000)),
         }),
-        body: cachedBody,
+        body: JSON.stringify({ ...JSON.parse(cachedBody), diagnostics: { channels: "stale" } }),
       };
     }
 

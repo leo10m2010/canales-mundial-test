@@ -70,6 +70,7 @@
               <span>Por fecha</span>
             </button>
           </nav>
+          <div class="mundial-filters" id="agendaProviderFilters" role="group" aria-label="Filtrar agenda por proveedor" hidden></div>
           <section class="agenda" aria-labelledby="agendaTitle">
             <div class="section-heading agenda-heading">
               <div>
@@ -112,7 +113,10 @@
             </div>
             <div class="agenda-grid" id="agendaGrid"></div>
           </section>
-
+          <details class="mundial-provider-status">
+            <summary>Estado de los proveedores</summary>
+            <ul id="providerStatus"></ul>
+          </details>
         </section>
 
         <section class="mundial-section mundial-catalog" id="channelsPanel" aria-labelledby="channelsTitle">
@@ -124,6 +128,7 @@
             </label>
           </div>
           <div class="mundial-filters" id="channelFilters" role="group" aria-label="Filtrar canales" hidden></div>
+          <div class="mundial-filters" id="channelProviderFilters" role="group" aria-label="Filtrar canales por proveedor" hidden></div>
           <span class="sr-only" id="channelCount" role="status"></span>
           <div class="mundial-channel-grid" id="presetGroups"></div>
         </section>

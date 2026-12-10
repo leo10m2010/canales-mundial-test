@@ -3,10 +3,14 @@
   "version": "5.1.0",
   "private": true,
   "scripts": {
+    "build": "node -e \"const fs = require('node:fs'); fs.mkdirSync('assets/vendor', { recursive: true }); fs.copyFileSync('node_modules/hls.js/dist/hls.light.min.js', 'assets/vendor/hls.light.min.js'); fs.copyFileSync('node_modules/hls.js/LICENSE', 'assets/vendor/hls-LICENSE')\"",
     "test": "playwright test",
     "test:update": "playwright test --update-snapshots"
   },
   "devDependencies": {
     "@playwright/test": "1.61.1"
+  },
+  "dependencies": {
+    "hls.js": "1.7.5"
   }
 }

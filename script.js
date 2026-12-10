@@ -24,6 +24,7 @@ const SELECTORS = {
   channelsPanel: "#channelsPanel",
   channelsTitle: "#channelsTitle",
   channelFilters: "#channelFilters",
+  channelProviderFilters: "#channelProviderFilters",
   favoritesPanel: "#favoritesPanel",
   favoritesTitle: "#favoritesTitle",
   savedEvents: "#savedEvents",
@@ -40,6 +41,8 @@ const SELECTORS = {
   channelToast: "#channelToast",
   channelSearch: "#channelSearch",
   agendaViewTabs: "#agendaViewTabs",
+  agendaProviderFilters: "#agendaProviderFilters",
+  providerStatus: "#providerStatus",
   pageTitle: "#pageTitle",
   pageSubtitle: "#pageSubtitle",
   agendaFilter: "#agendaFilter",
@@ -150,12 +153,14 @@ const SPORT_PALETTES = {
   generic: [[115, 65, 184], [24, 139, 93]],
 };
 const STREAMX_CHANNEL_CATEGORY = "streamx-247";
-const STREAMX_EVENT_CATEGORY = "streamx-event";
+const FUTBOL_LIBRE_CHANNEL_CATEGORY = "futbol-libre-247";
+const EVENT_SOURCE_CATEGORY = "event-source";
 const STREAMX_EVENTS_URL = "/.netlify/functions/streamx-events";
 const STREAMX_CHANNELS_URL = "/.netlify/functions/streamx-channels";
 const FUTBOL_LIBRE_URL = "/.netlify/functions/futbol-libre";
 const FUTBOL_LIBRE_PROVIDER = "Fútbol Libre";
 const STREAMX_PROVIDER = "StreamX-HD";
+const MEDIA_PROVIDERS = [STREAMX_PROVIDER, FUTBOL_LIBRE_PROVIDER];
 const THESPORTSDB_EVENTS_URL = "/.netlify/functions/thesportsdb-events";
 const PARTICIPANT_PROFILES_URL = "/.netlify/functions/participant-profiles";
 const IMAGE_PROXY_URL = "/.netlify/functions/image-proxy";
@@ -275,6 +280,9 @@ let channelsRefreshTimer = 0;
 let lastSourceNavigationAt = 0;
 let searchTerm = "";
 let channelGenre = "";
+let channelProvider = "";
+let agendaProvider = "";
+let playbackProvider = "";
 let homeView = "inicio";
 let detailReturn = null;
 let streamxEvents = [];
@@ -282,6 +290,11 @@ let streamxChannelItems = [];
 let futbolLibreEvents = [];
 let futbolLibreChannels = [];
 let pendingFutbolLibre;
+const providerStatus = {
+  [STREAMX_PROVIDER]: { events: "pending", channels: "pending" },
+  [FUTBOL_LIBRE_PROVIDER]: { events: "pending", channels: "pending" },
+};
+let hlsLibrary;
 let lastFutbolLibreAttemptAt = 0;
 let lastFutbolLibreAgendaAt = 0;
 let streamxScheduleOrigin = STREAMX_DEFAULT_ORIGIN;
@@ -379,6 +392,7 @@ function createPaneState() {
     sourceKey: "",
     currentEmbed: "",
     currentTitle: "",
+    disposeMedia: null,
     attemptTimer: 0,
     failoverTimer: 0,
     attemptGeneration: 0,
@@ -568,7 +582,8 @@ function getStaticPlayableItems() {
 }
 
 function getPlayableItems() {
-  return [...getStaticPlayableItems(), ...streamxChannelItems];
+  const futbolLibreItems = futbolLibreChannels.flatMap((channel) => channel.sources);
+  return [...getStaticPlayableItems(), ...streamxChannelItems, ...futbolLibreItems];
 }
 
 
@@ -590,9 +605,11 @@ function getCatalogItems() {
     if (previous) {
       if (!previous.sources.some((source) => source.sourceUrl === item.sourceUrl)) previous.sources.push(item);
       if (item.type && !previous.providers.includes(item.type)) previous.providers.push(item.type);
+      if (item.providerId) previous.providerIds[item.type] = [...new Set([...(previous.providerIds[item.type] || []), item.providerId])];
       previous.logo ||= item.logo;
     } else {
-      catalog.set(key, { ...item, sources: [item], providers: [item.type].filter(Boolean) });
+      catalog.set(key, { ...item, sources: [item], providers: [item.type].filter(Boolean),
+        providerIds: item.providerId ? { [item.type]: [item.providerId] } : {} });
     }
   }
   for (const channel of futbolLibreChannels) {
@@ -601,12 +618,49 @@ function getCatalogItems() {
     const previous = catalog.get(key);
     if (previous) {
       if (!previous.providers.includes(FUTBOL_LIBRE_PROVIDER)) previous.providers.push(FUTBOL_LIBRE_PROVIDER);
+      if (channel.id) {
+        previous.providerIds[FUTBOL_LIBRE_PROVIDER] = [...new Set([
+          ...(previous.providerIds[FUTBOL_LIBRE_PROVIDER] || []), channel.id,
+        ])];
+      }
       previous.logo ||= channel.logo;
     } else {
-      catalog.set(key, { name: channel.name, logo: channel.logo, genre: "Deportes", providers: [FUTBOL_LIBRE_PROVIDER] });
+      catalog.set(key, { name: channel.name, logo: channel.logo, genre: "Deportes", sources: [],
+        providers: [FUTBOL_LIBRE_PROVIDER], providerIds: { [FUTBOL_LIBRE_PROVIDER]: [channel.id].filter(Boolean) } });
     }
   }
   return [...catalog.values()];
+}
+
+function createFutbolLibreSource(embed, id, fields) {
+  if (!["embed", "hls"].includes(embed?.type) || typeof embed.decodedUrl !== "string") return null;
+  try {
+    const url = new URL(embed.decodedUrl);
+    if (url.protocol !== "https:" || url.username || url.password || url.port
+      || (embed.type === "hls") !== /\.m3u8$/i.test(url.pathname)) return null;
+    return {
+      ...fields,
+      sourceUrl: url.href,
+      originalUrl: cleanText(embed.originalUrl),
+      sourceKey: "futbol-libre:" + id,
+      type: FUTBOL_LIBRE_PROVIDER,
+      playbackType: embed.type,
+      country: "world",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function normalizeFutbolLibreChannel(record) {
+  const name = cleanText(record?.name);
+  const logo = firstImageUrl(record?.logo);
+  const id = cleanText(record?.id);
+  if (!name) return null;
+  const source = id ? createFutbolLibreSource(record.embed, "channel:" + id, {
+    name, sourceName: name, logo, providerId: id, genre: "Deportes", category: FUTBOL_LIBRE_CHANNEL_CATEGORY,
+  }) : null;
+  return { id, name, logo, sources: source ? [source] : [] };
 }
 
 function normalizeFutbolLibreEvent(record) {
@@ -623,6 +677,15 @@ function normalizeFutbolLibreEvent(record) {
   const sportName = DEFAULT_AGENDA_SPORTS.find((sport) => sport.key === sportKey)?.label
     || cleanText(record.sport);
   const channels = Array.isArray(record.channelOptions) ? record.channelOptions : [];
+  const sources = dedupeSourceItems(channels.map((option, index) => {
+    const sourceName = cleanText(option?.name);
+    if (!sourceName) return null;
+    const sourceId = cleanText(option.id) || String(index);
+    return createFutbolLibreSource(option.embed, `event:${id}:${sourceId}`, {
+      name: title, sourceName, providerId: cleanText(option.id), providerEventId: id,
+      language: cleanText(option.language), category: EVENT_SOURCE_CATEGORY,
+    });
+  }).filter(Boolean));
   return {
     id: "futbol-libre:" + id,
     title,
@@ -633,11 +696,15 @@ function normalizeFutbolLibreEvent(record) {
     featured: record.featured === true,
     image: firstImageUrl(record.image),
     channelOptions: channels.map((option) => ({
+      id: cleanText(option?.id), provider: FUTBOL_LIBRE_PROVIDER,
       name: cleanText(option?.name), language: cleanText(option?.language),
     })).filter(({ name }) => name),
     ...parseTeamsFromTitle(title),
-    metadataOnly: true,
+    sources,
+    metadataOnly: !sources.length,
+    scheduleOnly: true,
     providers: [FUTBOL_LIBRE_PROVIDER],
+    providerIds: { [FUTBOL_LIBRE_PROVIDER]: [id] },
   };
 }
 
@@ -677,13 +744,18 @@ function mergeFutbolLibreEvents() {
 
     const { index } = matches[0];
     const existing = events[index];
+    const sources = dedupeSourceItems([...getEventServerItems(existing), ...event.sources]);
     events[index] = {
       ...existing,
       featured: existing.featured || event.featured,
       image: firstImageUrl(existing.image, event.image),
-      channelOptions: [...(existing.channelOptions || []), ...event.channelOptions].filter((option, index, all) =>
-        all.findIndex((entry) => entry.name === option.name && entry.language === option.language) === index),
+      channelOptions: [...(existing.channelOptions || []), ...event.channelOptions],
+      sources,
+      metadataOnly: !sources.length && existing.metadataOnly,
       providers: [...new Set([...existing.providers, FUTBOL_LIBRE_PROVIDER])],
+      providerIds: { ...existing.providerIds, [FUTBOL_LIBRE_PROVIDER]: [...new Set([
+        ...(existing.providerIds?.[FUTBOL_LIBRE_PROVIDER] || []), ...event.providerIds[FUTBOL_LIBRE_PROVIDER],
+      ])] },
       alternateIds: [...(existing.alternateIds || []), event.id],
     };
   }
@@ -696,6 +768,11 @@ function loadFutbolLibreMetadata(options = {}) {
 
   lastFutbolLibreAttemptAt = Date.now();
   pendingFutbolLibre = fetchJson(FUTBOL_LIBRE_URL, options).then((data) => {
+    const status = providerStatus[FUTBOL_LIBRE_PROVIDER];
+    status.events = Array.isArray(data?.events) ? (data.diagnostics?.events ?? "current")
+      : lastFutbolLibreAgendaAt || futbolLibreEvents.length ? "stale" : "unavailable";
+    status.channels = Array.isArray(data?.channels) ? (data.diagnostics?.channels ?? "current")
+      : status.channels === "current" || status.channels === "stale" ? "stale" : "unavailable";
     if (Array.isArray(data?.events)) {
       const events = data.events.map(normalizeFutbolLibreEvent).filter(Boolean);
       if (Number.isFinite(data.eventsUpdatedAt)) lastFutbolLibreAgendaAt = data.eventsUpdatedAt;
@@ -707,18 +784,21 @@ function loadFutbolLibreMetadata(options = {}) {
     }
 
     if (Array.isArray(data?.channels)) {
-      const channels = data.channels.map((item) => ({
-        name: cleanText(item?.name),
-        logo: firstImageUrl(item?.logo),
-      })).filter((item) => item.name);
+      const channels = data.channels.map(normalizeFutbolLibreChannel).filter(Boolean);
       if (JSON.stringify(channels) !== JSON.stringify(futbolLibreChannels)) {
         futbolLibreChannels = channels;
         renderChannels();
       }
     }
   }).catch(() => {
-    // A supplementary provider failure does not interrupt StreamX-HD or clear the last catalog.
-  }).finally(() => { pendingFutbolLibre = null; });
+    const status = providerStatus[FUTBOL_LIBRE_PROVIDER];
+    for (const resource of ["events", "channels"]) {
+      status[resource] = status[resource] === "current" || status[resource] === "stale" ? "stale" : "unavailable";
+    }
+  }).finally(() => {
+    pendingFutbolLibre = null;
+    renderProviderStatus();
+  });
   return pendingFutbolLibre;
 }
 
@@ -727,7 +807,8 @@ function getWorldCupItems() {
 }
 
 function getRegularItems() {
-  return getPlayableItems().filter((item) => ![WORLDCUP_CATEGORY, STREAMX_CHANNEL_CATEGORY].includes(item.category));
+  return getPlayableItems().filter((item) =>
+    ![WORLDCUP_CATEGORY, STREAMX_CHANNEL_CATEGORY, FUTBOL_LIBRE_CHANNEL_CATEGORY].includes(item.category));
 }
 
 function getStreamxChannelItems() {
@@ -803,6 +884,25 @@ function setRefreshButtonLoading(isLoading) {
   dom.refreshStreamxButton.textContent = isLoading ? "Actualizando..." : "Actualizar agenda";
 }
 
+function renderProviderStatus() {
+  const labels = { pending: "por consultar", current: "actualizado", stale: "últimos datos disponibles", unavailable: "sin respuesta" };
+  const counts = {
+    [STREAMX_PROVIDER]: { events: streamxEvents.length, channels: streamxChannelItems.length,
+      sources: streamxChannelItems.length + streamxEvents.reduce((total, event) => total + event.servers.length, 0) },
+    [FUTBOL_LIBRE_PROVIDER]: { events: futbolLibreEvents.length, channels: futbolLibreChannels.length,
+      sources: futbolLibreChannels.reduce((total, channel) => total + channel.sources.length, 0)
+        + futbolLibreEvents.reduce((total, event) => total + event.sources.length, 0) },
+  };
+  dom.providerStatus.replaceChildren(...MEDIA_PROVIDERS.map((provider) => {
+    const { events, channels, sources } = counts[provider];
+    const status = providerStatus[provider];
+    const entry = createElement("li");
+    entry.append(createProviderBadge(provider), createElement("span", "",
+      `Agenda: ${events} (${labels[status.events]}) · Catálogo: ${channels} (${labels[status.channels]}) · Fuentes habilitadas: ${sources}`));
+    return entry;
+  }));
+}
+
 function getCollectionSignature(items) {
   return JSON.stringify((items || []).map((item) => [
     item.id,
@@ -828,19 +928,23 @@ async function loadStreamxSchedule(options = {}) {
     const data = await fetchJson(STREAMX_EVENTS_URL, {
       forceRefresh: options.forceRefresh,
     });
+    if (!Array.isArray(data?.sports)) throw new Error("invalid_streamx_events");
     streamxScheduleOrigin = getStreamxOrigin(data?.streamxOrigin) || streamxScheduleOrigin;
     const nextEvents = normalizeStreamxEvents(data);
     changed = getCollectionSignature(nextEvents) !== getCollectionSignature(streamxEvents);
     streamxEvents = nextEvents;
-    lastStreamxLoadedAt = Date.now();
+    providerStatus[STREAMX_PROVIDER].events = data?.diagnostics?.events ?? "current";
+    if (providerStatus[STREAMX_PROVIDER].events === "current") lastStreamxLoadedAt = Date.now();
     updateLastUpdatedLabel();
   } catch (error) {
+    providerStatus[STREAMX_PROVIDER].events = streamxEvents.length ? "stale" : "unavailable";
     streamxError = streamxEvents.length
       ? "No se pudo actualizar la agenda StreamX-HD. Se mantiene el ultimo dato disponible."
       : "No se pudo cargar la agenda StreamX-HD.";
   }
 
   streamxLoading = false;
+  renderProviderStatus();
   if (changed || showLoadingState) {
     renderAgenda();
     renderChannelSwitcher();
@@ -870,15 +974,20 @@ async function loadStreamxChannels(options = {}) {
     const data = await fetchJson(STREAMX_CHANNELS_URL, {
       forceRefresh: options.forceRefresh,
     });
+    if (![data, data?.channels, data?.canales].some(Array.isArray)) throw new Error("invalid_streamx_channels");
     streamxChannelsOrigin = getStreamxOrigin(data?.streamxOrigin) || streamxChannelsOrigin;
     streamxChannelItems = normalizeStreamxChannels(data);
-    lastChannelsLoadedAt = Date.now();
+    providerStatus[STREAMX_PROVIDER].channels = data?.diagnostics?.channels ?? "current";
+    if (providerStatus[STREAMX_PROVIDER].channels === "current") lastChannelsLoadedAt = Date.now();
     renderChannels();
   } catch (error) {
+    providerStatus[STREAMX_PROVIDER].channels = streamxChannelItems.length ? "stale" : "unavailable";
     channelsError = streamxChannelItems.length
       ? "No se pudieron actualizar los canales 24/7. Se mantiene el ultimo dato disponible."
       : "No se pudieron cargar los canales 24/7.";
     renderChannels();
+  } finally {
+    renderProviderStatus();
   }
 
 }
@@ -1040,18 +1149,15 @@ function normalizeStreamxEvents(data) {
     (sport.leagues || []).forEach((league) => {
       (league.events || []).forEach((event, index) => {
         const servers = normalizeStreamxEventServers(event);
-
-        if (!servers.length) {
-          return;
-        }
-
         const title = event.title || makeTitleFromTeams(event) || "Evento";
+        const providerId = cleanText(event.id);
         const parsedDate = parseStreamxDate(event);
+        if (!servers.length && (!parsedDate || title === "Evento")) return;
         const leagueLogo = firstImageUrl(league.logo, league.image, league.background);
         const sportLogo = firstImageUrl(sport.logo, sport.image);
         const eventLogo = firstImageUrl(event.logo, event.image, event.background, event.channelLogo, leagueLogo, sportLogo);
 
-        events.push({
+        const record = {
           ...event,
           id: event.id || toBase64Id([title, event.time || event.datetime || event.date || "", index].join("|")),
           title,
@@ -1064,8 +1170,12 @@ function normalizeStreamxEvents(data) {
           sportLogo,
           parsedDate,
           servers,
+          metadataOnly: !servers.length,
           providers: [STREAMX_PROVIDER],
-        });
+          providerIds: { [STREAMX_PROVIDER]: [providerId].filter(Boolean) },
+        };
+        record.sources = getEventServerItems(record);
+        events.push(record);
       });
     });
   });
@@ -1447,10 +1557,12 @@ function normalizeStreamxChannels(data) {
         sourceName: name,
         sourceUrl: url,
         sourceKey: `streamx-channel:${toBase64Id(stableKey).slice(0, 64)}`,
+        providerId: cleanText(channel.id || channel.codigo || channel.code || channel.stream),
         language: normalizeStreamxLanguage(channel),
         country: countryToFlagCode(channel.country || channel.pais || channel.category || channel.categoria),
         quality: cleanText(channel.quality || channel.calidad || "720p"),
         type: STREAMX_PROVIDER,
+        playbackType: "embed",
         genre: cleanText(channel.category || channel.categoria || ""),
         logo: firstImageUrl(channel.logo, channel.image),
         category: STREAMX_CHANNEL_CATEGORY,
@@ -2385,9 +2497,15 @@ function createPlayIcon() {
 
 function renderAgenda() {
   const allEvents = buildAgendaEvents();
-  const worldcupAgendaEvents = allEvents.filter((event) => isWorldCupEvent(event, { name: event.leagueName }));
-  const availableAgendaSports = ensureSelectedAgendaSport(allEvents, worldcupAgendaEvents);
-  const sourceAgendaEvents = selectedAgendaSport === WORLDCUP_CATEGORY ? worldcupAgendaEvents : allEvents;
+  agendaProvider = renderProviderFilters(dom.agendaProviderFilters, allEvents, agendaProvider, (provider) => {
+    agendaProvider = provider;
+    agendaDateManuallySelected = false;
+    renderAgenda();
+  });
+  const providerEvents = agendaProvider ? allEvents.filter((event) => event.providers?.includes(agendaProvider)) : allEvents;
+  const worldcupAgendaEvents = providerEvents.filter((event) => isWorldCupEvent(event, { name: event.leagueName }));
+  const availableAgendaSports = ensureSelectedAgendaSport(providerEvents, worldcupAgendaEvents);
+  const sourceAgendaEvents = selectedAgendaSport === WORLDCUP_CATEGORY ? worldcupAgendaEvents : providerEvents;
   const sportAgendaEvents = getAgendaEventsForSelectedSport(sourceAgendaEvents);
   const isDateView = selectedAgendaView === "all";
   const availableAgendaDates = isDateView ? ensureSelectedAgendaDate(sportAgendaEvents) : [];
@@ -2397,7 +2515,7 @@ function renderAgenda() {
   const activeFocusKey = document.activeElement?.dataset?.tvFocusKey || "";
 
   dom.agendaGrid.replaceChildren();
-  renderAgendaSportTabs(availableAgendaSports, allEvents, worldcupAgendaEvents);
+  renderAgendaSportTabs(availableAgendaSports, providerEvents, worldcupAgendaEvents);
   renderAgendaDateTabs(availableAgendaDates, sportAgendaEvents);
   updateHighlightsCard(allEvents);
   if (homeView === "favoritos") renderSavedEvents(allEvents);
@@ -2496,7 +2614,6 @@ function getSimultaneousAgendaEvents(event, events) {
 function createAgendaCard(event, agendaEvents = []) {
   const status = event.statusInfo || getAgendaStatus(event);
   const servers = event.serverItems || getEventServerItems(event);
-  const playlistTitle = `Señales de ${event.title}`;
   const card = createElement("article", `match-card event-card is-${status.key} is-${event.displayMode || "title"}`);
   card.dataset.eventId = event.id;
   applyEventPalette(card, event);
@@ -2532,7 +2649,7 @@ function createAgendaCard(event, agendaEvents = []) {
     watchButton.dataset.tvFocusKey = `watch:${event.id}`;
     watchButton.append(createElement("span", "watch-button-icon", ""), createElement("span", "", "Ver transmisión"));
     watchButton.firstElementChild.append(createPlayIcon());
-    watchButton.addEventListener("click", () => openItem(servers[0], { playlist: servers, playlistTitle, match: event }));
+    watchButton.addEventListener("click", () => playEventSignal(event, servers[0]));
     action.append(watchButton);
   } else {
     const pending = createElement("button", "watch-button is-disabled", event.metadataOnly ? "Solo información" : "No disponible");
@@ -2608,7 +2725,7 @@ function createEventSummary(event, status) {
   if (eventDate) timingText.dataset.eventStart = String(eventDate.getTime());
   timingText.dataset.eventDuration = String(Number(event.duration || 130) + Number(event.extraTime || 0));
   timingText.dataset.eventStatus = status.key;
-  if (event.metadataOnly) timingText.dataset.scheduleOnly = "true";
+  if (event.scheduleOnly) timingText.dataset.scheduleOnly = "true";
   timing.append(timingText);
   summary.append(timing);
 
@@ -2670,7 +2787,7 @@ function updateCountdownLabels() {
     const pseudoEvent = {
       parsedDate: date,
       duration: Number(label.dataset.eventDuration || 130),
-      metadataOnly: label.dataset.scheduleOnly === "true",
+      scheduleOnly: label.dataset.scheduleOnly === "true",
     };
     const status = getAgendaStatus(pseudoEvent);
     label.textContent = getEventTimingText(pseudoEvent, status);
@@ -2758,7 +2875,7 @@ function getAgendaStatus(event) {
   if (event.worldcupGame) {
     return getWorldcupGameStatus(event.worldcupGame);
   }
-  if (event.metadataOnly) {
+  if (event.scheduleOnly) {
     return { key: event.parsedDate?.getTime() > Date.now() ? "upcoming" : "scheduled", label: "PROGRAMADO" };
   }
   return getStreamxStatus(event);
@@ -2873,21 +2990,27 @@ function formatAgendaDayShort(event) {
 }
 
 function getEventServerItems(event) {
+  if (Array.isArray(event.sources)) return event.sources;
   const servers = Array.isArray(event.servers) ? event.servers : [];
 
-  return servers
+  const streamxSources = servers
     .filter((server) => server && server.active !== false && server.url)
     .map((server, index) => ({
       sourceName: cleanText(server.name || "Servidor"),
       sourceUrl: server.url,
       sourceKey: `streamx-event:${event.id}:${index}`,
+      providerId: cleanText(server.id || server.stream || server.code),
+      providerEventId: event.providerIds?.[STREAMX_PROVIDER]?.[0] || "",
       name: event.title || "Evento",
       language: normalizeStreamxLanguage(server),
       country: "world",
       quality: cleanText(server.quality || "HD"),
       type: STREAMX_PROVIDER,
-      category: STREAMX_EVENT_CATEGORY,
+      playbackType: "embed",
+      category: EVENT_SOURCE_CATEGORY,
     }));
+
+  return dedupeSourceItems(streamxSources);
 }
 
 function getStreamxStatus(event) {
@@ -3429,6 +3552,26 @@ function createProviderBadge(provider) {
   return badge;
 }
 
+function renderProviderFilters(container, items, selected, onSelect, allLabel = "Todos los proveedores") {
+  const available = MEDIA_PROVIDERS.filter((provider) => items.some((item) => item.providers?.includes(provider)));
+  const focused = container.contains(document.activeElement) ? document.activeElement.dataset.provider : undefined;
+  const active = available.includes(selected) && available.length > 1 ? selected : "";
+  container.replaceChildren();
+  container.hidden = available.length < 2;
+  if (container.hidden) return active;
+
+  for (const provider of ["", ...available]) {
+    const button = createElement("button", "", provider || allLabel);
+    button.type = "button";
+    button.dataset.provider = provider;
+    button.setAttribute("aria-pressed", String(provider === active));
+    button.addEventListener("click", () => onSelect(provider));
+    container.append(button);
+    if (provider === focused) button.focus({ preventScroll: true });
+  }
+  return active;
+}
+
 function createSportIcon(iconName) {
   const safeIconName = String(iconName || "generic").replace(/[^a-z0-9-]/gi, "") || "generic";
   const wrapper = createElement("span", `sport-icon sport-icon--${safeIconName}`);
@@ -3719,7 +3862,7 @@ function createSourceIcon(item) {
   const icon = createElement("span", "source-icon");
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  const isWorldCup = item.category === WORLDCUP_CATEGORY || item.category === STREAMX_EVENT_CATEGORY;
+  const isWorldCup = item.category === WORLDCUP_CATEGORY || item.category === EVENT_SOURCE_CATEGORY;
 
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
@@ -3737,11 +3880,12 @@ function createSourceIcon(item) {
 }
 
 function getLiveEventForChannel(item) {
-  if (item.category === STREAMX_EVENT_CATEGORY) {
+  if (item.category === EVENT_SOURCE_CATEGORY) {
     return null;
   }
 
   const sourceUrl = canonicalizeStreamxUrl(item.sourceUrl, streamxScheduleOrigin);
+  if (!sourceUrl) return null;
   const streamCode = extractStreamCode(sourceUrl);
 
   return streamxEvents.find((event) => {
@@ -3766,18 +3910,9 @@ function createChannelButton(item, playlist = null, playlistTitle = "", showLive
   top.append(createSourceIcon(item), createFlag(item), createElement("strong", "", item.sourceName), createElement("span", "source-active-label", "En uso"));
 
   const meta = createElement("div", "meta-row");
-  if (item.type === STREAMX_PROVIDER) meta.append(createProviderBadge(item.type));
-
-  if (item.category !== STREAMX_EVENT_CATEGORY) {
-    const channelKey = getChannelIdentity(item.name);
-    if (channelKey && futbolLibreChannels.some((channel) => getChannelIdentity(channel.name) === channelKey)) {
-      const catalogBadge = createProviderBadge(FUTBOL_LIBRE_PROVIDER);
-      catalogBadge.title = "Canal incluido en el catálogo de Fútbol Libre";
-      meta.append(catalogBadge);
-    }
-  }
-
-  [item.language, item.quality, item.type === STREAMX_PROVIDER ? "" : item.type].filter(Boolean).forEach((label) => {
+  const hasProviderBadge = item.type === STREAMX_PROVIDER || item.type === FUTBOL_LIBRE_PROVIDER;
+  if (hasProviderBadge) meta.append(createProviderBadge(item.type));
+  [item.language, item.quality, hasProviderBadge ? "" : item.type].filter(Boolean).forEach((label) => {
     meta.append(createElement("span", "pill", label));
   });
 
@@ -3797,11 +3932,10 @@ function createChannelButton(item, playlist = null, playlistTitle = "", showLive
     button.append(nowPlaying);
   }
 
-  button.addEventListener("click", () => openItem(item, {
-    playlist: playlist || getPlayableItems(),
-    playlistTitle: playlistTitle || "Biblioteca en vivo",
-    keepPlaylist: Boolean(playlist),
-  }));
+  button.addEventListener("click", () => {
+    if (playlist) openItem(item, { playlist, playlistTitle, keepPlaylist: true });
+    else openLiveChannel(item);
+  });
   return button;
 }
 
@@ -3814,7 +3948,12 @@ function createSwitcherSection(title, items, modifier = "", playlist = null) {
 
 function renderChannels() {
   const channels = getCatalogItems();
-  const genres = new Map(channels.filter((item) => item.genre)
+  channelProvider = renderProviderFilters(dom.channelProviderFilters, channels, channelProvider, (provider) => {
+    channelProvider = provider;
+    renderChannels();
+  });
+  const providerChannels = channelProvider ? channels.filter((item) => item.providers.includes(channelProvider)) : channels;
+  const genres = new Map(providerChannels.filter((item) => item.genre)
     .map((item) => [normalizeText(item.genre), item.genre]));
   if (!genres.has(channelGenre)) channelGenre = "";
   const focusedGenre = document.activeElement?.dataset?.channelGenre;
@@ -3836,7 +3975,7 @@ function renderChannels() {
     });
   }
 
-  const visible = getVisibleItems(channels).filter((item) => !channelGenre || normalizeText(item.genre) === channelGenre);
+  const visible = getVisibleItems(providerChannels).filter((item) => !channelGenre || normalizeText(item.genre) === channelGenre);
   dom.channelCount.textContent = visible.length + " de " + channels.length + " canales";
   const activeKey = document.activeElement?.dataset?.tvFocusKey;
   dom.presetGroups.replaceChildren();
@@ -3943,10 +4082,21 @@ function renderChannelSwitcher() {
   const paneId = getSwitcherPaneId();
   const paneState = getPaneState(paneId);
   const items = getPlayableItems();
-  const visibleItems = items;
-  const worldCupItems = getWorldCupItems();
-  const streamxItems = getStreamxChannelItems();
-  const regularItems = getRegularItems();
+  const focusedFilter = dom.channelSwitcher.contains(document.activeElement) ? document.activeElement.dataset.provider : undefined;
+  const sourceProviders = [...new Set([...items, ...paneState.playlist].map((source) => source.type))];
+  const filters = createElement("div", "mundial-filters mundial-playback-filters");
+  filters.setAttribute("role", "group");
+  filters.setAttribute("aria-label", "Filtrar fuentes de reproducción por proveedor");
+  playbackProvider = renderProviderFilters(filters, [{ providers: sourceProviders }], playbackProvider, (provider) => {
+    playbackProvider = provider;
+    renderChannelSwitcher();
+  }, "Todas las fuentes");
+  const matchesProvider = (source) => !playbackProvider || source.type === playbackProvider;
+  const visibleItems = items.filter(matchesProvider);
+  const worldCupItems = getWorldCupItems().filter(matchesProvider);
+  const streamxItems = getStreamxChannelItems().filter(matchesProvider);
+  const futbolLibreItems = visibleItems.filter((item) => item.category === FUTBOL_LIBRE_CHANNEL_CATEGORY);
+  const regularItems = getRegularItems().filter(matchesProvider);
   const currentSourceIndex = paneState.playlist.findIndex((item) => getItemKey(item) === paneState.sourceKey);
   const paneLabel = getPaneLabel(paneId);
   const sourceLabel = paneState.match ? "Señal" : "Fuente";
@@ -3963,15 +4113,21 @@ function renderChannelSwitcher() {
   switcherTitle.append(createElement("strong", "", title), createElement("span", "", headerSubtitle));
   switcherHeader.append(switcherTitle);
   dom.channelSwitcher.append(switcherHeader);
+  if (!filters.hidden) dom.channelSwitcher.append(filters);
 
-  if (paneState.playlist.length) {
-    const playlistSection = createSwitcherSection(paneState.playlistTitle || "Servidores del evento", paneState.playlist, "is-event", paneState.playlist);
+  const visiblePlaylist = paneState.playlist.filter(matchesProvider);
+  if (visiblePlaylist.length) {
+    const playlistSection = createSwitcherSection(paneState.playlistTitle || "Servidores del evento", visiblePlaylist, "is-event", paneState.playlist);
     if (paneState.match) applyEventPalette(playlistSection, paneState.match);
     dom.channelSwitcher.append(playlistSection);
   }
 
   if (streamxItems.length) {
     dom.channelSwitcher.append(createSwitcherSection("StreamX-HD 24/7", streamxItems, "is-streamx"));
+  }
+
+  if (futbolLibreItems.length) {
+    dom.channelSwitcher.append(createSwitcherSection("Fútbol Libre 24/7", futbolLibreItems, "is-futbol-libre"));
   }
 
   if (worldCupItems.length) {
@@ -3988,6 +4144,9 @@ function renderChannelSwitcher() {
 
   updateActiveChannel(getCurrentSource(paneId), paneState.sourceKey, paneId);
   syncChannelSwitcherAccessibility();
+  if (dom.channelSwitcher.classList.contains("is-open") && focusedFilter !== undefined) {
+    Array.from(filters.children).find((button) => button.dataset.provider === focusedFilter)?.focus({ preventScroll: true });
+  }
 }
 
 function toggleChannelSwitcher(force, options = {}) {
@@ -4074,8 +4233,7 @@ function updateActiveChannel(src, sourceKey = "") {
 }
 
 function getCurrentSource(paneId = activePaneId) {
-  const frame = getPaneStage(paneId).querySelector("iframe");
-  return frame?.getAttribute("src") || "";
+  return getPaneState(paneId).currentEmbed;
 }
 
 function getCurrentSourceIndex(paneId = activePaneId) {
@@ -4120,6 +4278,8 @@ function cancelPaneAttempt(paneId = activePaneId) {
   paneState.attemptTimer = 0;
   paneState.failoverTimer = 0;
   paneState.attemptGeneration += 1;
+  paneState.disposeMedia?.();
+  paneState.disposeMedia = null;
 }
 
 function getNextUnattemptedSource(paneId = activePaneId) {
@@ -4171,7 +4331,9 @@ function handlePlayerSourceFailure(paneId, generation, reason = "La fuente tard�
     return;
   }
 
-  setPlayerSignalState(paneId, "failed", "No pudimos abrir esta transmisión", `${reason}. Reintenta o elige otra fuente.`);
+  const provider = paneState.item?.type;
+  const identity = provider && MEDIA_PROVIDERS.includes(provider) ? provider + " · " : "";
+  setPlayerSignalState(paneId, "failed", "No pudimos abrir esta transmisión", `${identity}${reason}. Reintenta o elige otra fuente.`);
   if (isTvMode()) {
     tvOverlayLocked = false;
     syncTvOverlay();
@@ -4552,32 +4714,38 @@ async function openPlayer(embed, options = {}) {
     });
   }
 
-  const frame = createEmbedFrame(embedSrc, frameTitle, { deferSrc: true });
-  frame.classList.add("player-frame");
-  prepareEmbeds(frame);
-
+  const isHls = paneState.item?.playbackType === "hls";
+  const media = isHls ? createElement("video", "") : createEmbedFrame(embedSrc, frameTitle, { deferSrc: true });
+  media.classList.add("player-frame");
+  if (isHls) {
+    media.controls = true;
+    media.playsInline = true;
+    media.crossOrigin = "anonymous";
+    media.setAttribute("aria-label", frameTitle);
+  } else prepareEmbeds(media);
   const posterMatch = paneState.match;
   const posterUrl = firstImageUrl(posterMatch?.matchThumb, posterMatch?.eventLogo, posterMatch?.leagueBadge);
-  const iosHint = isIosDevice() ? createIosPlaybackHint() : null;
+  const iosHint = !isHls && isIosDevice() ? createIosPlaybackHint() : null;
   const signalOverlay = createPlayerSignalOverlay(paneId);
 
-  frame.addEventListener("load", () => {
+  media.addEventListener(isHls ? "loadeddata" : "load", () => {
     if (generation !== paneState.attemptGeneration) return;
     window.clearTimeout(paneState.attemptTimer);
     paneState.attemptTimer = 0;
     paneState.attemptedSourceKeys.clear();
-    setPlayerSignalState(paneId, "ready", sceneContext.title, "La fuente respondió correctamente");
-    frame.classList.add("is-ready");
+    setPlayerSignalState(paneId, "ready", sceneContext.title, isHls ? "Video listo" : "Reproductor abierto");
+    media.classList.add("is-ready");
     if (iosHint) iosHint.classList.add("is-ready");
     window.setTimeout(() => {
       if (generation === paneState.attemptGeneration) signalOverlay.classList.add("is-hidden");
     }, PLAYER_REVEAL_DELAY);
   }, { once: true });
-  frame.addEventListener("error", () => handlePlayerSourceFailure(paneId, generation, "La fuente rechazó la conexión"), { once: true });
-  frame.src = embedSrc;
+  media.addEventListener("error", () => handlePlayerSourceFailure(paneId, generation,
+    isHls ? "No se pudo cargar el video HLS" : "La fuente rechazó la conexión"), { once: true });
 
   paneStage.style.backgroundImage = posterUrl ? `url("${posterUrl}")` : "";
-  paneStage.replaceChildren(...[frame, signalOverlay, iosHint].filter(Boolean));
+  if (!isHls) media.src = embedSrc;
+  paneStage.replaceChildren(...[media, signalOverlay, iosHint].filter(Boolean));
   paneState.attemptTimer = window.setTimeout(
     () => handlePlayerSourceFailure(paneId, generation),
     PLAYER_SOURCE_TIMEOUT
@@ -4602,6 +4770,7 @@ async function openPlayer(embed, options = {}) {
   }
 
   syncTvOverlay();
+  if (isHls) startHlsPlayback(media, embedSrc, paneId, generation);
   if (wasHidden) {
     pushPlayerHistoryState();
   }
@@ -4617,6 +4786,59 @@ async function openPlayer(embed, options = {}) {
   }
 
   revealControls();
+}
+
+function loadHlsLibrary() {
+  if (!hlsLibrary) {
+    hlsLibrary = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "/assets/vendor/hls.light.min.js";
+      script.onload = () => resolve(window.Hls);
+      script.onerror = () => {
+        script.remove();
+        reject(new Error("hls_library_unavailable"));
+      };
+      document.head.append(script);
+    }).catch((error) => {
+      hlsLibrary = null;
+      throw error;
+    });
+  }
+  return hlsLibrary;
+}
+
+async function startHlsPlayback(video, url, paneId, generation) {
+  const paneState = getPaneState(paneId);
+  let hls;
+  paneState.disposeMedia = () => {
+    hls?.destroy();
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  };
+  try {
+    if (video.canPlayType("application/vnd.apple.mpegurl")) {
+      video.src = url;
+    } else {
+      const Hls = await loadHlsLibrary();
+      if (generation !== paneState.attemptGeneration) return;
+      if (!Hls?.isSupported()) {
+        handlePlayerSourceFailure(paneId, generation, "Este dispositivo no puede reproducir HLS");
+        return;
+      }
+      hls = new Hls();
+      hls.on(Hls.Events.ERROR, (_event, error) => {
+        if (!error.fatal) return;
+        hls.stopLoad();
+        handlePlayerSourceFailure(paneId, generation, "No se pudo cargar la señal HLS");
+      });
+      hls.loadSource(url);
+      hls.attachMedia(video);
+    }
+    video.play().catch(() => { /* Los controles nativos permiten iniciar el video. */ });
+  } catch {
+    handlePlayerSourceFailure(paneId, generation, "No se pudo iniciar el reproductor HLS");
+  }
 }
 
 function openItem(item, options = {}) {
@@ -4642,7 +4864,7 @@ function openItem(item, options = {}) {
   paneState.item = item;
   renderChannelSwitcher();
 
-  const embed = buildIframe(item.sourceUrl, `${item.sourceName} - ${item.name || "Player"}`);
+  const embed = item.playbackType === "hls" ? item.sourceUrl : buildIframe(item.sourceUrl, `${item.sourceName} - ${item.name || "Player"}`);
   dom.input.value = embed;
   openPlayer(embed, { ...options, paneId, keepSplit, sourceKey: getItemKey(item), title: `${item.sourceName} - ${item.name || "Player"}` });
 
@@ -4885,6 +5107,7 @@ function getTvHomeFocusables() {
     ".mundial-nav button",
     ".billboard button",
     "#agendaPanel button",
+    ".mundial-provider-status summary",
     ".mundial-section button",
     ".mundial-section input",
     ".custom-embed summary",
@@ -5154,6 +5377,18 @@ function showHomeView(view, { focus = true, scroll = true } = {}) {
   }
 }
 
+function openLiveChannel(item, catalogSources) {
+  const library = getPlayableItems();
+  const channelKey = getChannelIdentity(item.name);
+  const sources = catalogSources || dedupeSourceItems(library.filter((source) =>
+    channelKey && getChannelIdentity(source.name) === channelKey));
+  const hasAlternatives = sources.length > 1;
+  openItem(item, {
+    playlist: hasAlternatives ? sources : library,
+    playlistTitle: hasAlternatives ? "Señales de " + item.name : "Canales 24/7",
+  });
+}
+
 function createCatalogTile(item) {
   const playable = Boolean(item.sourceUrl);
   const tile = createElement(playable ? "button" : "article", "mundial-channel" + (playable ? "" : " is-informational"));
@@ -5177,16 +5412,15 @@ function createCatalogTile(item) {
     const play = createElement("span", "mundial-channel-play");
     play.append(createPlayIcon());
     art.append(play);
-    const alternatives = item.sources?.length > 1;
-    tile.addEventListener("click", () => openItem(item, {
-      playlist: alternatives ? item.sources : getPlayableItems(),
-      playlistTitle: alternatives ? "Señales de " + item.name : "Canales 24/7",
-    }));
+    tile.addEventListener("click", () => openLiveChannel(item, item.sources));
   }
   const name = item.sources?.length > 1 ? item.name : item.sourceName || item.name;
   tile.append(art, createElement("span", "mundial-channel-name", name));
   const providers = createElement("span", "mundial-provider-badges");
-  providers.append(...(item.providers || []).map(createProviderBadge));
+  const providerNames = playable
+    ? [...new Set(item.sources.map((source) => source.type).filter(Boolean))]
+    : item.providers || [];
+  providers.append(...providerNames.map(createProviderBadge));
   if (!playable) providers.append(createElement("span", "mundial-provider-note", "Solo información"));
   else if (item.sources?.length > 1) {
     providers.append(createElement("span", "mundial-provider-note", item.sources.length + " señales"));
@@ -5294,9 +5528,10 @@ function renderGlobalSearch(events = buildAgendaEvents()) {
 }
 
 function playEventSignal(event, signal) {
-  const current = streamxEvents.find((item) => item.id === event.id);
-  const playlist = current ? getEventServerItems(current) : event.serverItems;
-  const source = playlist.find((item) => item.sourceKey === signal.sourceKey) || playlist[0];
+  const current = mergeFutbolLibreEvents().find((item) => item.id === event.id || item.alternateIds?.includes(event.id));
+  const playlist = current ? getEventServerItems(current) : event.serverItems || getEventServerItems(event);
+  const source = playlist.find((item) => item.sourceUrl === signal.sourceUrl)
+    || playlist.find((item) => item.sourceKey === signal.sourceKey) || playlist[0];
   if (!source) return;
   openItem(source, { playlist, playlistTitle: "Señales de " + event.title, match: event });
 }
@@ -5369,8 +5604,9 @@ function openEventDetail(event) {
     const channels = createElement("section", "mundial-signals");
     channels.append(createElement("h3", "", "Canales anunciados por " + FUTBOL_LIBRE_PROVIDER));
     const list = createElement("ul", "mundial-announced-channels");
-    event.channelOptions.forEach(({ name, language }) => {
-      list.append(createElement("li", "", [name, language].filter(Boolean).join(" · ")));
+    const announcements = new Set(event.channelOptions.map(({ name, language }) => [name, language].filter(Boolean).join(" · ")));
+    announcements.forEach((label) => {
+      list.append(createElement("li", "", label));
     });
     channels.append(list);
     dom.eventDetail.append(channels);
