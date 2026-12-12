@@ -5,8 +5,11 @@
     ["oporto", "porto"], ["bayern munich", "bayern munchen"],
     ["inter de milan", "inter milan"], ["atletico de madrid", "atletico madrid"],
     ["athletic de bilbao", "athletic club"], ["river plate argentina", "river plate"],
+    ["internazionale", "inter milan"], ["internazionale milano", "inter milan"],
+    ["la lakers", "los angeles lakers"], ["la kings", "los angeles kings"],
+    ["sj sharks", "san jose sharks"], ["lask linz", "lask"],
   ]);
-  const women = /\b(?:femenin[oa]s?|femenil|women(?: s)?|ladies|damen|frauen|feminino|feminina|fem|liga f|w)\b/g;
+  const women = /\b(?:femenin[oa]s?|femenil|women(?: s)?|ladies|damen|frauen|feminino|feminina|fem|liga f|w|wta|wnba)\b/g;
   const age = /\b(?:under|sub|u)\s*(\d{2})\b/g;
   const reserves = /\b(?:reserves?|reservas?|ii|equipo b)\b/g;
   const youth = /\b(?:juvenil(?:es)?|youth|junior(?:es)?|academy|academia)\b/g;
@@ -35,8 +38,11 @@
     const name = fold(value);
     return ({
       "futbol": "soccer", "football": "soccer", "association football": "soccer",
-      "futbol americano": "american football", "ice hockey": "hockey", "baloncesto": "basketball",
+      "futbol americano": "american football", "ice hockey": "hockey", "icehockey": "hockey",
+      "baloncesto": "basketball", "basquet": "basketball", "basquetbol": "basketball",
       "beisbol": "baseball", "voleibol": "volleyball",
+      "formula 1": "f1", "formula one": "f1", "formula1": "f1", "moto gp": "motogp", "motociclismo": "motogp",
+      "ufc": "mma", "artes marciales mixtas": "mma", "boxeo": "boxing", "tenis": "tennis",
     })[name] || name;
   }
 
@@ -64,7 +70,7 @@
     return { team: null, pending: exact.length > 1 || unique.length > 0 };
   }
 
-  const api = { fold, identity, sameTeam, selectTeam, sportKey };
+  const api = { fold, identity, compatible, sameTeam, selectTeam, sportKey };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.MundialTeamIdentity = api;
 })(globalThis);

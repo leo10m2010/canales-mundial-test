@@ -48,7 +48,9 @@ test("keeps the agenda and real logo URLs while navigating, searching and openin
 
   await nav.getByRole("button", { name: "Agenda" }).click();
   await expect(page.locator("#agendaGrid .event-card")).toHaveCount(1);
-  await expect(page.locator("#agendaViewTabs").getByRole("button", { name: "Por fecha" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#agendaViewTabs").getByRole("button", { name: "Hoy" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#agendaFeatured .is-home img")).toHaveAttribute("src", /escudo=lima$/);
+  await expect(page.locator("#agendaFeatured .is-away img")).toHaveAttribute("src", /escudo=puerto$/);
 
   await nav.getByRole("button", { name: "Canales" }).click();
   await expect(page.locator("#presetGroups .mundial-channel")).toHaveCount(2);
@@ -69,6 +71,8 @@ test("keeps the agenda and real logo URLs while navigating, searching and openin
   await expect(page.getByRole("button", { name: "Quitar de favoritos" })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Atrás", exact: true }).click();
   await expect(search.getByRole("button", { name: /Lima FC vs Puerto FC/ })).toBeFocused();
+  await page.getByRole("button", { name: "Limpiar búsqueda" }).click();
+  await expect(page.locator("#globalSearch")).toHaveValue("");
 
   await nav.getByRole("button", { name: "Favoritos" }).click();
   await page.locator("#savedEvents").getByRole("button", { name: /Lima FC vs Puerto FC/ }).click();
@@ -81,4 +85,52 @@ test("keeps the agenda and real logo URLs while navigating, searching and openin
   await expect(page.locator("#playerOptions")).toBeHidden();
   await expect(page.locator("#player")).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("groups the compact agenda by competition and selects a date with the TV remote", async ({ page }, testInfo) => {
+  const source = "https://streamxhd1.com";
+  const today = "2026-12-12T20:00:00Z";
+  const tomorrow = "2026-12-13T20:00:00Z";
+  const tv = testInfo.project.name === "tv";
+  await page.clock.setFixedTime(new Date(today));
+  const event = (id, title, time, status) => ({
+    id, title, time, status, servers: [{ name: "Principal", url: source + "/live1.php?stream=" + id }],
+  });
+  await page.route("**/.netlify/functions/**", (route) => {
+    if (route.request().url().endsWith("/streamx-events")) return route.fulfill({ json: {
+      streamxOrigin: source,
+      sports: [{ name: "Fútbol", leagues: [
+        { name: "Liga 1 Perú", events: [
+          event("live", "Alianza Lima vs Melgar", today, "live"),
+          event("today", "Cusco FC vs Sport Boys", today, "upcoming"),
+          event("tomorrow", "Cienciano vs Grau", tomorrow, "upcoming"),
+        ] },
+        { name: "LaLiga", events: [event("league-two", "Real Madrid vs Girona", today, "upcoming")] },
+      ] }],
+    } });
+    if (route.request().url().endsWith("/streamx-channels")) return route.fulfill({ json: { channels: [] } });
+    return route.fulfill({ json: {} });
+  });
+  await page.goto("/?mode=" + (tv ? "tv" : "pc"));
+  await page.getByRole("navigation", { name: "Navegación principal" }).getByRole("button", { name: "Agenda" }).click();
+  const grid = page.locator("#agendaGrid");
+  await expect(grid.locator(".agenda-feature")).toHaveCount(1);
+  await expect(grid.locator(".agenda-competition")).toHaveCount(2);
+  await expect(grid.locator(".agenda-entry")).toHaveCount(2);
+  await expect(grid.getByRole("button", { name: "Alianza Lima vs Melgar" })).toHaveCount(1);
+
+  const date = page.getByLabel("Fecha", { exact: true });
+  if (tv) {
+    await date.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".agenda-tv-picker")).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".agenda-tv-picker")).toHaveCount(0);
+    await expect(date).toBeFocused();
+  } else await date.selectOption("2026-12-13");
+  await expect(grid.locator(".event-card")).toHaveCount(1);
+  await expect(grid.getByRole("button", { name: "Cienciano vs Grau", exact: true })).toBeVisible();
+  await expect(date).toHaveValue("2026-12-13");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
 });

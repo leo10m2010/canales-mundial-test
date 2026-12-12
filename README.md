@@ -24,7 +24,8 @@ La agenda usa Netlify Functions para evitar CORS. Con `start-server.bat` la bibl
 - `netlify/functions/streamx-events.js`: proxy de agenda StreamX-HD.
 - `netlify/functions/streamx-channels.js`: proxy de canales 24/7 StreamX-HD.
 - `netlify/functions/futbol-libre.js` consulta los metadatos públicos de agenda y catálogo de Fútbol Libre.
-- `netlify/functions/thesportsdb-events.js`: proxy de eventos y marcadores por fecha TheSportsDB.
+- `netlify/functions/sports-refresh.mjs` actualiza los datos deportivos con los adaptadores de `netlify/functions/lib/sports/`.
+- `netlify/functions/sports-information.mjs` publica la copia de los datos deportivos utilizada por la agenda y el reproductor.
 
 El embed manual acepta URLs directas o iframes con `src`.
 
@@ -50,8 +51,6 @@ El embed manual acepta URLs directas o iframes con `src`.
 - Los detalles del evento muestran los nombres e idiomas anunciados en Agenda18. Los canales sin señal autorizada se conservan como información y el catálogo incluye sus logos públicos.
 - Agenda y Canales permiten filtrar por origen de los datos. El filtro del reproductor muestra los proveedores con señales habilitadas. **Estado de los proveedores**, al pie de la agenda, muestra si cada feed está actualizado, usa datos anteriores o no responde.
 - La biblioteca conserva el logo del proveedor cuando está disponible y complementa los canales con imágenes del [índice de logos de IPTV-org](https://github.com/iptv-org/api#logos). Los canales sin imagen usan un icono de pantalla.
-- Marcadores adicionales: `thesportsdb.com/api/v1/json/123/eventsday.php`.
-- Puedes definir `THESPORTSDB_API_KEY` en Netlify; si no existe se usa la key publica `123`.
 
 ## Registro de proveedores
 
@@ -62,22 +61,27 @@ El endpoint `/.netlify/functions/providers` publica el registro y los feeds conf
 - Solo se consultan reproductores de dominios autorizados en `playbackHosts` o `FUTBOL_LIBRE_EMBED_HOSTS`. Las comprobaciones usan HTTPS sin redirecciones, revisan el tipo de respuesta y las políticas de inserción o CORS. `MUNDIAL_SITE_URL` permite indicar otro origen propio cuando Mundial+ se publica con dominio personalizado. Los dominios desconocidos aparecen en el diagnóstico por nombre de host. La actualización nunca agrega dominios de reproducción automáticamente.
 - Netlify Blobs guarda los últimos metadatos válidos en `mundial-provider-catalogs`. Los feeds nuevos y Fútbol Libre vuelven a mostrar solo los metadatos durante un fallo o cuando vence la fuente. Las rutas de StreamX-HD mantienen su recuperación habitual y añaden respaldo persistente.
 
-## Identificación de equipos y escudos
+## Información deportiva
 
-Mundial+ usa primero los escudos válidos del proveedor y orienta los datos de TheSportsDB según las identidades del local y del visitante. Normaliza abreviaturas, alias y tildes y compara deporte, país, competición y división cuando están disponibles. Un resultado ambiguo conserva el icono deportivo.
+La agenda de Mundial+ admite eventos con una señal publicada o con un canal anunciado que figure en el catálogo reproducible. Una ficha puede anunciar un canal disponible sin tener una señal autorizada para ese encuentro. Los datos deportivos se adjuntan por ID original después de comprobar deporte, competición, horario y participantes. Las coincidencias ambiguas conservan la ficha original. Horarios en `America/Lima`.
 
-- `THESPORTSDB_API_KEY` habilita búsquedas de equipos por nombre para los planes que las incluyen. Con la clave pública el enriquecimiento usa identificadores de equipo cuando el feed los proporciona. La consulta respeta los límites de la API.
-- `API_FOOTBALL_KEY` habilita una consulta alternativa para equipos de fútbol con país conocido. Ambas claves se guardan como variables de Netlify Functions.
-- `MUNDIAL_TEAM_BADGE_APPROVALS` es un objeto JSON con claves `thesportsdb:<id>` o `api-football:<id>`. Cada valor incluye la `url` exacta autorizada, `credit` visible y `permission` con la licencia o referencia interna a la autorización. Se conservan los IDs del feed aunque el escudo siga pendiente. Verifica los derechos de la imagen antes de añadir la entrada. [Términos de TheSportsDB](https://www.thesportsdb.com/docs_terms_of_use.php) · [Documentación de API-Football](https://www.api-football.com/documentation-v3)
-- `MUNDIAL_TEAM_CATALOG` admite una lista JSON opcional de registros revisados con `id`, `provider` (`thesportsdb` o `api-football`), `name`, `aliases`, `sport`, `country`, `competition`, `url` y `updatedAt` en milisegundos. El catálogo también consulta las aprobaciones antes de servir una imagen.
-- Netlify Blobs conserva coincidencias por 30 días y consultas sin resultado por 24 horas. Si falla una API, se conserva un escudo previamente autorizado y se reintenta tras una pausa breve. El diagnóstico muestra fuentes y errores sin incluir claves de API. Las imágenes se cargan de forma diferida y una imagen rota cede su lugar al siguiente escudo disponible o al icono del deporte.
-- Servidores de agenda: se actualizan cada 2 minutos.
-- Canales 24/7: se actualizan cada 10 minutos.
-- La agenda se pinta apenas llega StreamX-HD; TheSportsDB enriquece marcadores cuando hay coincidencia.
-- El filtro `Mundial` muestra los eventos de Copa del Mundo publicados por StreamX-HD.
-- Por defecto se muestran solo los eventos del dia seleccionado. Si hoy no hay eventos, se abre el proximo dia disponible.
-- Al volver a la pestana o app, solo se actualizan las fuentes que ya esten vencidas.
-- El boton `Actualizar agenda` fuerza una lectura nueva y evita el cache normal.
+| Proveedor | Cobertura del adaptador | Configuración |
+| --- | --- | --- |
+| ESPN | Fútbol, NHL, NBA, WNBA, NFL, MLB, ATP, WTA, Fórmula 1 y UFC | Permiso de datos y rutas por liga en `SPORTS_ESPN_LEAGUES` |
+| NHL | Partidos y marcador oficial de NHL | Permiso de datos |
+| OpenLigaDB | Bundesliga con escudos sujetos a permiso individual | Datos ODbL con atribución visible |
+| TheSportsDB | Calendario por disciplina. Respaldo para MotoGP, boxeo, rugby y voleibol según cobertura | `SPORTSDB_PRODUCTION_KEY` y permiso de datos |
+| API-Football | Competiciones de fútbol configuradas | `API_FOOTBALL_KEY` y `SPORTS_API_FOOTBALL_LEAGUES` |
+| Football-Data | Competiciones de fútbol admitidas por el plan | `FOOTBALL_DATA_API_KEY` |
+| API-Rugby y API-Volleyball | Competiciones configuradas de rugby y voleibol | Claves y mapas de ligas de cada deporte |
+
+1. Guarda las variables de [`.env.example`](.env.example) con alcance **Functions** en Netlify. Incluye cada proveedor habilitado en `SPORTS_DATA_PROVIDERS` y, salvo OpenLigaDB, guarda su referencia de uso autorizado en `SPORTS_DATA_PERMISSIONS`. Para los planes con clave, configura su cuota en `SPORTS_DATA_DAILY_LIMITS`.
+2. Para escudos y retratos, usa `MUNDIAL_TEAM_BADGE_APPROVALS`. Cada clave lleva `proveedor:id` y los valores `url`, `darkUrl` opcional, `credit` y `permission`. Puedes conservar las entradas revisadas de `MUNDIAL_TEAM_CATALOG`. La tarea valida HTTPS, dominio, dimensiones, formato y acceso sin redirecciones. El navegador prueba primero la imagen de agenda y luego las alternativas autorizadas. Los derechos de una imagen pueden ser distintos de los datos que la referencian.
+3. Publica en Netlify y comprueba **Functions → sports-refresh → Run now**. Revisa el log `[sports] refresh` y el endpoint `/.netlify/functions/sports-information`. Los cron de Netlify se ejecutan en despliegues publicados. [Funciones programadas de Netlify](https://docs.netlify.com/build/functions/scheduled-functions/)
+
+La tarea corre cada minuto y guarda en Netlify Blobs los marcadores, las coincidencias, los participantes y la caché de consultas. Reutiliza la información de próximos encuentros durante nueve minutos y los catálogos durante un día. Aplica timeout, concurrencia limitada, cuotas y pausas después de errores. El endpoint público sirve la copia existente. Un encuentro en vivo muestra la última actualización disponible y avisa si quedó desactualizada. La bitácora de Netlify registra coincidencias ambiguas, escudos faltantes y fallos por proveedor.
+
+Flashscore y SofaScore quedan fuera de los adaptadores disponibles. La disponibilidad y la frecuencia del marcador dependen del deporte, los permisos y la cobertura contratada. [OpenLigaDB](https://openligadb.de/en/terms-of-use) · [TheSportsDB](https://www.thesportsdb.com/docs_terms_of_use.php) · [NHL](https://www.nhl.com/info/terms-of-service) · [API-SPORTS](https://api-sports.io/terms) · [Football-Data](https://www.football-data.org/about)
 
 ## Teclado
 
@@ -105,9 +109,7 @@ npx playwright install chromium
 npm test
 ```
 
-Las pruebas no dependen de proveedores externos. Validan navegación, bumper,
-entrada branded al player, timeout, cambio automático de fuente y estado final de
-recuperación en 1440×900, móvil y TV 1920×1080.
+La suite usa respuestas controladas para validar las tarjetas, la orientación del marcador, el respaldo de escudos, las cuotas, la recuperación y el reproductor en escritorio, móvil y modo TV.
 
 ## Instalacion como app TV
 

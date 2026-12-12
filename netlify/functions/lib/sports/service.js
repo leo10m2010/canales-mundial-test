@@ -1,0 +1,409 @@
+const { createHash } = require("node:crypto");
+const { fold, selectTeam } = require("../../../../team-identity");
+const { readRecord, writeRecord } = require("../persistent-cache");
+const { match, catalogKey, MINUTE } = require("./model");
+const { adapters, findSportsDbParticipants } = require("./adapters");
+const { scopesFor, sportsDay } = require("./config");
+const { approvedImage, validateImage, readBytes } = require("./artwork");
+
+const DAY = 1440 * MINUTE;
+const MAX_HOLD = 4 * 60 * MINUTE;
+const PROVIDER_ORDER = ["nhl", "espn", "api-football", "api-rugby", "api-volleyball", "football-data", "openligadb", "thesportsdb"];
+const FINISHED = new Set(["finished", "canceled"]);
+const STORAGE_NAME = "mundial-sports-information";
+const SNAPSHOT_KEY = "published/v1";
+
+function recordKey(prefix, value) {
+  return prefix + "/" + createHash("sha256").update(value).digest("hex");
+}
+
+async function inBatches(items, width, task) {
+  const results = [];
+  for (let index = 0; index < items.length; index += width) {
+    results.push(...await Promise.all(items.slice(index, index + width).map(task)));
+  }
+  return results;
+}
+
+function isCurrent(row, now) {
+  return row && now - row.updatedAt <= MAX_HOLD;
+}
+
+function requestBudget(config, now, previous, fetcher, deadline) {
+  const day = sportsDay(now, "UTC");
+  const used = previous?.day === day ? (previous.used || {}) : {};
+  const blocked = previous?.blocked || {};
+  let remaining = 18;
+  function consume(provider) {
+    if (!remaining || Date.now() >= deadline) throw new Error("request_budget");
+    if (blocked[provider] > now) throw new Error("provider_backoff");
+    const count = used[provider] || 0;
+    if (count >= (config.enabled.get(provider)?.dailyLimit ?? 100)) throw new Error("quota_reached");
+    used[provider] = count + 1;
+    remaining--;
+  }
+  return {
+    counts: { day, used, blocked },
+    async get(provider, url, headers) {
+      consume(provider);
+      const response = await fetcher(url, { headers, redirect: "error", signal: AbortSignal.timeout(2500) });
+      if (!response.ok) {
+        await response.body?.cancel();
+        const retry = response.headers.get("retry-after");
+        const retryAfter = /^\d+$/.test(retry || "") ? Number(retry) * 1000 : Date.parse(retry) - now;
+        if ([401, 403, 429].includes(response.status)) blocked[provider] = now + Math.max(retryAfter || 0, 5 * MINUTE);
+        throw Object.assign(new Error("http_" + response.status), { status: response.status, retryAfter });
+      }
+      const mime = response.headers.get("content-type") || "";
+      if (!/application\/(?:[\w.+-]+\+)?json\b/i.test(mime)) {
+        await response.body?.cancel();
+        throw new Error("invalid_mime");
+      }
+      return JSON.parse((await readBytes(response, 5 * 1024 * 1024)).toString("utf8"));
+    },
+    async image(provider, artwork) {
+      consume(provider);
+      return validateImage(artwork, fetcher);
+    },
+  };
+}
+
+async function cachedQuery({ store, job, ttl, now, budget, config, catalog = false, allowRetry }) {
+  const key = recordKey(catalog ? "teams" : "fixtures", job.key);
+  const previous = await readRecord(store, key);
+  if (previous?.backoffUntil > now || now - (previous?.updatedAt ?? -Infinity) < ttl) return previous;
+  const adapter = adapters[job.provider];
+  const provider = config.enabled.get(job.provider);
+  const get = (url, headers) => budget.get(job.provider, url, headers);
+  const query = () => catalog ? adapter.getTeams(job, get)
+    : job.active ? adapter.getLiveScores(job, get, provider.key) : adapter.getFixtures(job, get, provider.key);
+  try {
+    let value;
+    try { value = await query(); } catch (error) {
+      if (!allowRetry || ![502, 503, 504].includes(error.status) || error.retryAfter > 0) throw error;
+      value = await query();
+    }
+    const record = { value, updatedAt: now, failures: 0 };
+    await writeRecord(store, key, record);
+    return record;
+  } catch (error) {
+    const code = /^http_\d{3}$/.test(error.message) ? error.message
+      : ["quota_reached", "request_budget", "invalid_schema", "invalid_fixtures", "invalid_mime", "incomplete_api_football", "incomplete_api_games"].includes(error.message)
+        ? error.message : error.name === "TimeoutError" ? "timeout" : "upstream_error";
+    if (code === "request_budget" || error.message === "provider_backoff") return previous;
+    const failures = (previous?.failures || 0) + 1;
+    const backoff = code === "quota_reached" ? DAY - now % DAY
+      : Math.max(error.retryAfter || 0, code === "http_429" || (error.status >= 401 && error.status <= 403) || failures >= 2 ? 5 * MINUTE : MINUTE);
+    const record = { ...previous, failures, backoffUntil: now + backoff };
+    console.warn("[sports] provider_query_failed", job.provider, job.scope, code);
+    await writeRecord(store, key, record);
+    return record;
+  }
+}
+
+function plan(events, previous, config, now) {
+  const jobs = new Map();
+  const eventJobs = new Map();
+  for (const event of events) {
+    if (!Number.isFinite(event.time) || event.time < now - 2 * MAX_HOLD || event.time > now + 2 * DAY) continue;
+    const prior = previous[event.id];
+    const final = FINISHED.has(prior?.status) && Math.abs(Date.parse(prior.startsAt) - event.time) <= 120 * MINUTE;
+    if (final && now - (prior.finalizedSeenAt || prior.observedAt) > 10 * MINUTE) continue;
+    const distance = Math.abs(event.time - now);
+    const active = !final && (["live", "halftime"].includes(prior?.status) || event.time <= now + 15 * MINUTE);
+    const scopes = scopesFor(event, config);
+    eventJobs.set(event.id, scopes);
+    for (const job of scopes) {
+      const existing = jobs.get(job.key);
+      if (!existing) jobs.set(job.key, { ...job, active, distance });
+      else {
+        existing.active ||= active;
+        existing.distance = Math.min(existing.distance, distance);
+      }
+    }
+  }
+  return { eventJobs, jobs: [...jobs.values()].sort((a, b) =>
+    Number(b.active) - Number(a.active) || a.distance - b.distance
+    || PROVIDER_ORDER.indexOf(a.provider) - PROVIDER_ORDER.indexOf(b.provider)) };
+}
+
+function referenceTeam(job, participant, teams) {
+  const refs = teams.get(job.provider + "/" + job.scope) || [];
+  const reference = job.provider === "nhl"
+    ? refs.find((entry) => participant.abbreviation && entry.abbreviation === participant.abbreviation)
+    : refs.find((entry) => participant.id && entry.id === participant.id);
+  if (!reference) return participant;
+  return { ...participant, name: job.provider === "nhl" ? reference.name || participant.name : participant.name,
+    aliases: [...participant.aliases, ...(reference.aliases || [])], logo: reference.logo || participant.logo,
+    darkLogo: reference.darkLogo || participant.darkLogo };
+}
+
+function sportsResult(event, data, jobs, teamRefs, stats, now) {
+  const matches = [];
+  for (const provider of PROVIDER_ORDER) {
+    const providerJobs = jobs.filter((job) => job.provider === provider);
+    if (!providerJobs.length) continue;
+    const scopes = new Set(providerJobs.map((job) => job.scope).filter(Boolean));
+    const records = providerJobs.flatMap((job) => {
+      const record = data.get(job.key);
+      return isCurrent(record, now) ? (record.value || []).map((row) => ({ ...row, record,
+        participants: adapters[provider].getParticipants(row).map((team) => referenceTeam(job, team, teamRefs)) })) : [];
+    }).sort((a, b) => b.record.updatedAt - a.record.updatedAt);
+    const result = match(event, records, scopes);
+    if (result.state === "matched") matches.push(result);
+    else if (result.state === "ambiguous") stats.ambiguous++;
+  }
+  if (!matches.length) return null;
+  const hasScore = ({ candidate }) => candidate.participants.some((team) => team.score !== null || team.segments.some(Number.isFinite));
+  const stale = ({ candidate }) => Boolean(candidate.record.failures || now - candidate.record.updatedAt > 2 * MINUTE);
+  const quality = (entry) => 8 * Number(!stale(entry)) + 2 * Number(Boolean(entry.candidate.status)) + Number(hasScore(entry));
+  const preferred = [...matches].sort((a, b) => quality(b) - quality(a))[0];
+  const { candidate, order, confidence } = preferred;
+  const participants = order.length ? order.map((index) => candidate.participants[index])
+    : candidate.participants.slice(0, 12);
+  const observedAt = candidate.record.updatedAt;
+  const state = candidate.status;
+  const showScore = state !== "scheduled" && (state || hasScore(preferred));
+  return {
+    matches,
+    row: {
+      originalId: event.id, externalIds: Object.fromEntries(matches.map(({ candidate: item }) => [item.provider, item.id])),
+      sport: event.sport, country: candidate.country || event.country, competition: candidate.league || event.league,
+      startsAt: new Date(candidate.time).toISOString(), provider: candidate.provider, confidence, observedAt,
+      stale: !FINISHED.has(state) && Boolean(candidate.record.failures
+        || (["live", "halftime"].includes(state) && stale(preferred))), status: state,
+      period: candidate.period, clock: candidate.clock,
+      participants: participants.map((team, index) => ({
+        agendaName: order.length ? event.names[index] : undefined,
+        name: team.name, kind: team.kind, abbreviation: team.abbreviation, side: order.length ? (index === 0 ? "home" : "away") : team.side,
+        score: showScore ? team.score : null, segments: showScore ? team.segments : [],
+        points: state === "live" ? team.points : null, teamName: team.teamName || undefined,
+      })),
+    },
+  };
+}
+
+function existingArtwork(participant, config, now) {
+  return (participant?.images || []).filter((image) => now - image.validatedAt <= 7 * DAY
+    && approvedImage(image.provider, image.id, image.url, config.imageApprovals));
+}
+
+function addImageTask(tasks, record, config, provider, id, urls) {
+  let queued = false;
+  for (const url of urls) {
+    const image = approvedImage(provider, id, url, config.imageApprovals);
+    if (!image || record.images.some((entry) => entry.url === image.url)) continue;
+    const key = [provider, id, image.url].join("|");
+    const task = tasks.get(key) || { image, records: new Set() };
+    task.records.add(record);
+    tasks.set(key, task);
+    queued = true;
+  }
+  return queued;
+}
+
+async function searchTeamArtwork(queries, tasks, config, budget, now) {
+  const provider = "thesportsdb";
+  const settings = config.enabled.get(provider);
+  if (!settings || !Object.keys(config.imageApprovals).some((key) => key.startsWith(provider + ":"))) return;
+  const batch = [...queries.values()].filter(({ record }) => !(record.searchedAt > now - DAY)).slice(0, 3);
+  await inBatches(batch, 2, async ({ record, query }) => {
+    try {
+      const teams = await findSportsDbParticipants(query, (url) => budget.get(provider, url), settings.key);
+      const team = selectTeam(query, teams).team;
+      record.searchedAt = now;
+      if (!team) return;
+      record.ids[provider] = team.id;
+      record.name ||= team.name;
+      record.country ||= team.country;
+      record.abbreviation ||= team.abbreviation;
+      record.source ||= provider;
+      record.kind ||= team.kind;
+      if (team.kind !== "team") record.affiliation ||= team.competition;
+      addImageTask(tasks, record, config, provider, team.id, team.images);
+    } catch (error) {
+      if (["request_budget", "provider_backoff"].includes(error.message)) return;
+      record.searchedAt = now - DAY + 10 * MINUTE;
+      console.warn("[sports] team_lookup_failed", provider, error.status || "upstream_error");
+    }
+  });
+}
+
+async function refreshSports({ store, events, config, now = Date.now(), deadline, fetcher = fetch }) {
+  const [previous, savedCatalog, counts] = await Promise.all([
+    readRecord(store, SNAPSHOT_KEY), readRecord(store, "catalog/v1"), readRecord(store, "quotas/v1"),
+  ]);
+  const lastEvents = previous?.events || {};
+  const catalog = savedCatalog || {};
+  const budget = requestBudget(config, now, counts, fetcher, deadline || Date.now() + 20_000);
+  const { eventJobs, jobs } = plan(events, lastEvents, config, now);
+  const overflow = jobs.slice(8);
+  const offset = overflow.length ? (Math.floor(now / MINUTE) * 6) % overflow.length : 0;
+  const batch = [...jobs.slice(0, 8), ...[...overflow.slice(offset), ...overflow.slice(0, offset)].slice(0, 6)];
+  const populated = await inBatches(batch, 4, async (job) => [job.key,
+    await cachedQuery({ store, job, ttl: job.active && job.provider !== "openligadb" ? 50_000 : 9 * MINUTE,
+      now, budget, config, allowRetry: job.active })]);
+  const pendingJobs = jobs.filter((job) => !batch.includes(job)).slice(0, 32);
+  const cached = await inBatches(pendingJobs, 8, async (job) => [job.key, await readRecord(store, recordKey("fixtures", job.key))]);
+  const data = new Map([...populated, ...cached]);
+  const artConfigured = Object.keys(config.imageApprovals).length > 0;
+  const teamJobs = new Map(jobs.filter((job) => (job.provider === "nhl" || (job.provider === "espn" && artConfigured
+    && !["mma", "boxing", "tennis", "motogp", "f1"].includes(job.sport))) && data.get(job.key)?.value?.length)
+    .map((job) => [job.provider + "/" + job.scope, { ...job, key: job.provider + "/" + job.scope }]));
+  const teamRefs = new Map(await inBatches([...teamJobs].slice(0, 4), 3, async ([key, job]) => {
+    const result = await cachedQuery({ store, job, ttl: DAY, now, budget, config, catalog: true });
+    return [key, result?.value];
+  }));
+
+  const stats = { matched: 0, unmatched: 0, ambiguous: 0, withoutArtwork: 0, stale: 0, duplicateIds: 0 };
+  const samples = { unmatched: [], ambiguous: [], withoutArtwork: [], stale: [] };
+  function note(kind, fields) {
+    if (samples[kind].length < 8) samples[kind].push(fields);
+  }
+  const published = Object.create(null);
+  const checkArtwork = new Map();
+  const fallbackTeams = new Map();
+  const curated = (config.curated || []).flatMap((team) => {
+    const id = String(team?.id || "");
+    if (!team?.name || !team.sport || (team.aliases && !Array.isArray(team.aliases))
+      || !approvedImage(team.provider, id, team.url, config.imageApprovals)) return [];
+    return [{ ...team, id: team.provider + ":" + id, externalId: id }];
+  });
+  const seen = new Set();
+  for (const event of events) {
+    if (seen.has(event.id)) { stats.duplicateIds++; continue; }
+    seen.add(event.id);
+    const alias = config.eventAliases[event.sport + ":" + fold(event.title)];
+    const queryEvent = typeof alias === "string" && !event.names.length ? { ...event, title: alias.slice(0, 300) } : event;
+    const ambiguousBefore = stats.ambiguous;
+    const result = sportsResult(queryEvent, data, eventJobs.get(event.id) || [], teamRefs, stats, now);
+    if (stats.ambiguous > ambiguousBefore) note("ambiguous", { id: event.id, title: event.title });
+    let row;
+    if (!result) {
+      const last = lastEvents[event.id];
+      if (last && config.enabled.has(last.provider) && Math.abs(Date.parse(last.startsAt) - event.time) <= 120 * MINUTE
+        && (now - last.observedAt < MAX_HOLD || FINISHED.has(last.status))) {
+        published[event.id] = {
+          ...last,
+          participants: last.participants.map((team) => ({ ...team, images: existingArtwork(team, config, now) })),
+          stale: !FINISHED.has(last.status),
+        };
+        if (published[event.id].stale) {
+          stats.stale++;
+          note("stale", { id: event.id, provider: last.provider });
+        }
+        continue;
+      }
+      if (eventJobs.get(event.id)?.length) {
+        stats.unmatched++;
+        note("unmatched", { id: event.id, title: event.title });
+      }
+      if (!event.names.length || !Number.isFinite(event.time)) continue;
+      row = { originalId: event.id, sport: event.sport, startsAt: new Date(event.time).toISOString(),
+        competition: event.league, country: event.country, observedAt: now, provider: "catalog",
+        status: null, participants: event.names.map((name) => ({ name, agendaName: name })) };
+    } else {
+      row = result.row;
+      stats.matched++;
+      if (FINISHED.has(row.status)) row.finalizedSeenAt = lastEvents[event.id]?.finalizedSeenAt || row.observedAt;
+      if (row.stale) {
+        stats.stale++;
+        note("stale", { id: event.id, provider: row.provider });
+      }
+    }
+    published[event.id] = row;
+    row.participants.forEach((participant, index) => {
+      const localName = event.names[index] || participant.name;
+      const key = recordKey("participant", catalogKey(event.sport, localName, event.league, event.country));
+      const individual = ["tennis", "mma", "boxing", "f1", "motogp"].includes(event.sport);
+      const query = { name: localName, sport: event.sport, competition: event.league, country: individual ? "" : event.country };
+      const previousTeam = catalog[key];
+      const record = { internalId: key.split("/")[1], name: participant.name, sport: event.sport, competition: row.competition,
+        country: row.country, kind: participant.kind || previousTeam?.kind, abbreviation: participant.abbreviation || previousTeam?.abbreviation,
+        affiliation: participant.teamName || previousTeam?.affiliation,
+        updatedAt: now, searchedAt: previousTeam?.searchedAt,
+        source: result?.row.provider || previousTeam?.source, validation: result ? "matched" : previousTeam?.validation || "pending",
+        ids: { ...previousTeam?.ids }, aliases: [...new Set([localName, ...(previousTeam?.aliases || [])])].slice(0, 12),
+        images: existingArtwork(previousTeam, config, now) };
+      catalog[key] = record;
+      participant.catalogId = record.internalId;
+      let queued = false;
+      const seed = selectTeam(query, curated).team;
+      if (seed) {
+        record.ids[seed.provider] = seed.externalId;
+        record.validation = "reviewed";
+        queued = addImageTask(checkArtwork, record, config, seed.provider, seed.externalId, [seed.darkUrl, seed.url]);
+      }
+      for (const { candidate, order } of result?.matches || []) {
+        const team = candidate.participants[order.length ? order[index] : candidate.provider === row.provider ? index : -1];
+        if (!team?.id) continue;
+        record.ids[candidate.provider] = team.id;
+        record.aliases = [...new Set([...record.aliases, ...team.aliases])].slice(0, 12);
+        record.country ||= team.country;
+        const urls = adapters[candidate.provider].getTeamLogo(team);
+        if (["athlete", "driver"].includes(team.kind)) {
+          // A licensed, manually verified portrait can be keyed to the athlete's upstream ID.
+          const grant = config.imageApprovals[candidate.provider + ":" + team.id];
+          urls.push(grant?.darkUrl, grant?.url);
+        }
+        queued = addImageTask(checkArtwork, record, config, candidate.provider, team.id, urls) || queued;
+      }
+      if (!queued && !record.images.length) {
+        fallbackTeams.set(key, { record, query });
+      }
+      participant.images = record.images;
+    });
+  }
+  await searchTeamArtwork(fallbackTeams, checkArtwork, config, budget, now);
+  await inBatches([...checkArtwork.values()].slice(0, 8), 3, async ({ image, records }) => {
+    const failureKey = recordKey("image-failure", image.provider + "/" + image.url);
+    const failure = await readRecord(store, failureKey);
+    if (failure?.until > now) return;
+    try {
+      const valid = { ...await budget.image(image.provider, image), validatedAt: now };
+      for (const record of records) record.images.push(valid);
+    } catch (error) {
+      if (error.message === "request_budget" || error.message === "provider_backoff") return;
+      const quota = error.message === "quota_reached";
+      if (!quota) await writeRecord(store, failureKey, { until: now + 60 * MINUTE });
+      console.warn("[sports] artwork_unavailable", image.provider, image.id, quota ? "quota" : "invalid_or_inaccessible");
+    }
+  });
+  for (const [id, row] of Object.entries(published)) {
+    // Competing artwork requests can complete out of order. Preserve the authorized dark variant first.
+    row.participants = row.participants.map((team) => {
+      const person = catalog["participant/" + team.catalogId];
+      const images = [...new Map((team.images || []).map((entry) => [entry.url, entry])).values()].sort((a, b) => {
+        const dark = (item) => config.imageApprovals[item.provider + ":" + item.id]?.darkUrl === item.url
+          || /(?:500-dark|_dark\.)/.test(item.url);
+        return Number(dark(b)) - Number(dark(a));
+      }).slice(0, 4);
+      if (!images.length) {
+        stats.withoutArtwork++;
+        note("withoutArtwork", { id, participant: team.name });
+      }
+      return { ...team, kind: team.kind || person?.kind, teamName: team.teamName || person?.affiliation, images };
+    });
+    if (row.provider === "catalog" && row.participants.every((team) => !team.images.length)) {
+      delete published[id];
+      continue;
+    }
+    if (row.provider === "openligadb") row.credit = "OpenLigaDB · ODbL 1.0";
+    if (row.provider === "football-data") row.credit = "Football data provided by the Football-Data.org API";
+  }
+  const snapshot = { version: 1, updatedAt: now, events: published };
+  const retained = Object.fromEntries(Object.entries(catalog).sort(([, a], [, b]) => b.updatedAt - a.updatedAt).slice(0, 3500));
+  await Promise.all([store.setJSON("catalog/v1", retained), store.setJSON("quotas/v1", budget.counts)]);
+  await store.setJSON(SNAPSHOT_KEY, snapshot);
+  const providers = Object.fromEntries([...config.enabled.keys()].map((provider) => {
+    const requested = batch.filter((job) => job.provider === provider);
+    const records = requested.map((job) => data.get(job.key));
+    const states = records.map((record) => adapters[provider].healthCheck(record, now));
+    const leagues = adapters[provider].getLeagues(records.flatMap((record) => record?.value || []));
+    return [provider, { scopes: requested.length, leagues: leagues.length, states: [...new Set(states)] }];
+  }));
+  console.info("[sports] refresh", JSON.stringify({ eligible: events.length, jobs: populated.length, ...stats, providers, samples }));
+  return snapshot;
+}
+
+module.exports = { STORAGE_NAME, SNAPSHOT_KEY, refreshSports, plan, MAX_HOLD };

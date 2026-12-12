@@ -137,21 +137,18 @@ test("recovers from a broken badge and keeps home and away badges oriented", asy
     body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5"/></svg>' }));
   await page.route("**/.netlify/functions/**", (route) => {
     const url = new URL(route.request().url());
-    const badge = new URL("/badge-port.svg", url).href;
     const path = url.pathname.split("/").at(-1);
     if (path === "streamx-events") return route.fulfill({ json: { sports: [{ name: "Soccer", leagues: [{
       name: "Primeira Liga", events: [{
         id: "port", title: "FC Porto vs Benfica", homeTeam: "FC Porto", awayTeam: "Benfica", time: date,
         homeLogo: new URL("/broken-badge.png", url).href,
+        servers: [{ url: "https://streamxhd1.com/live1.php?stream=port" }],
       }],
     }] }] } });
-    if (path === "thesportsdb-events") return route.fulfill({ json: { events: [{
-      strHomeTeam: "Benfica", strAwayTeam: "Porto", strSport: "Soccer", strLeague: "Primeira Liga", strTimestamp: date,
-      idHomeTeam: "200", idAwayTeam: "100", strAwayTeamBadge: badge,
-    }] } });
-    if (path === "team-badges") return route.fulfill({ json: {
-      teams: route.request().postDataJSON().teams.map(() => ({ status: "missing", expiresAt: Date.now() + 12_000_000 })),
-    } });
+    if (path === "sports-information") return route.fulfill({ json: { version: 1, events: {
+      port: { originalId: "port", participants: [{ name: "Porto", images: [{ url: "https://logos.example/badge-port.svg" }] },
+        { name: "Benfica" }] },
+    } } });
     return route.fulfill({ json: {} });
   });
   await page.goto("/?mode=pc");
