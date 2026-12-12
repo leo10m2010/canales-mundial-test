@@ -558,12 +558,12 @@ body.has-event-detail { overflow: hidden; }
 .mundial-event-detail {
   position: fixed;
   z-index: 60;
-  inset: max(16px, var(--safe-top)) max(16px, var(--safe-right)) max(16px, var(--safe-bottom)) auto;
+  inset: max(16px, var(--safe-top)) max(16px, var(--safe-right)) max(16px, var(--safe-bottom)) max(16px, var(--safe-left));
   box-sizing: border-box;
-  width: min(31rem, calc(100% - 32px));
-  max-width: none;
+  width: min(34rem, calc(100% - 32px));
+  max-width: calc(100% - max(16px, var(--safe-left)) - max(16px, var(--safe-right)));
   max-height: calc(100% - 32px);
-  margin: auto 0;
+  margin: auto;
   padding: 0;
   overflow: auto;
   overscroll-behavior: contain;
@@ -615,6 +615,13 @@ body.has-event-detail { overflow: hidden; }
 .mundial-event-detail .mundial-detail-title .bb-team .sport-icon { width: 44px; height: 44px; }
 .mundial-event-detail .bb-team-name { white-space: normal; overflow-wrap: anywhere; }
 .mundial-detail-score { align-self: start; margin-top: 9px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mundial-detail-score.is-confirmed {
+  margin-top: 0;
+  color: var(--mundial-paper);
+  font-size: clamp(1.75rem, 6vw, 2.65rem);
+  line-height: 1;
+  letter-spacing: -.05em;
+}
 .mundial-detail-content .agenda-entry-providers { justify-content: center; margin: 7px 0 13px; }
 .mundial-detail-content .mundial-provider-note { margin: 2px 0; }
 .mundial-signals { padding: 17px 20px; border-top: 1px solid #ffffff19; }
@@ -628,6 +635,7 @@ body.has-event-detail { overflow: hidden; }
   .mundial-event-detail {
     inset: auto 6px max(6px, var(--safe-bottom)) 6px;
     width: auto;
+    max-width: none;
     max-height: calc(88% - var(--safe-top) - var(--safe-bottom));
     margin: 0;
     border-radius: 18px;
@@ -974,7 +982,7 @@ body.has-event-detail { overflow: hidden; }
   font-size: .89rem;
   font-weight: 600;
 }
-.agenda-event-link:has(.agenda-team) { grid-template-columns: minmax(0, 1fr) 1.65rem minmax(0, 1fr); gap: clamp(7px, 1vw, 15px); }
+.agenda-event-link:has(.agenda-team) { grid-template-columns: minmax(0, 1fr) minmax(3.15rem, max-content) minmax(0, 1fr); gap: clamp(6px, .8vw, 12px); }
 .agenda-entry .agenda-event-link { position: static; }
 .agenda-entry .agenda-event-link::after { position: absolute; inset: 0; content: ""; }
 .agenda-team { display: flex; align-items: center; gap: 7px; min-width: 0; }
@@ -997,6 +1005,18 @@ body.has-event-detail { overflow: hidden; }
   background: none;
 }
 #agendaGrid .agenda-entry-outcome .event-scoreline { font-size: 1rem; white-space: nowrap; }
+#agendaGrid .agenda-event-link .agenda-versus.event-scoreline {
+  margin: 0;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: #ffffff0c;
+  color: var(--mundial-paper);
+  font-size: .86rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
 .agenda-entry-status { color: var(--mundial-dim); font-size: .61rem; text-align: right; }
 .agenda-sets { font-size: .65rem; color: var(--mundial-paper); text-align: right; }
 .agenda-entry-time.is-live, .agenda-entry-status.is-live { color: var(--mundial-coral); }
@@ -1388,6 +1408,8 @@ body.has-event-detail { overflow: hidden; }
   #agendaGrid .agenda-entry { grid-template-columns: 56px minmax(0, 1fr) max-content max-content; padding: 0 2px 0 8px; gap: 3px; min-height: 58px; }
   .agenda-event-link { font-size: .73rem; min-height: 44px; }
   .agenda-event-link:has(.agenda-team) { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+  .agenda-event-link:has(.agenda-versus.event-scoreline) { grid-template-columns: minmax(0, 1fr) auto; }
+  .agenda-event-link:has(.agenda-versus.event-scoreline) .agenda-versus { display: block; grid-area: 1 / 2 / span 2 / 3; }
   .agenda-team { gap: 4px; }
   .agenda-team:first-child { justify-self: start; }
   .agenda-versus { display: none; }

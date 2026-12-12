@@ -1,5 +1,59 @@
 const { test, expect } = require("@playwright/test");
 
+test("centers match details and updates the confirmed live score in the open panel and agenda", async ({ page }, testInfo) => {
+  const instant = new Date().toISOString();
+  const fixture = (id, title) => ({
+    id, title, time: instant, status: "live",
+    servers: [{ name: "Principal", url: "https://streamxhd1.com/live1.php?stream=" + id }],
+  });
+  let rawScore = null;
+  let score = null;
+  await page.route("**/.netlify/functions/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/streamx-events")) return route.fulfill({ json: {
+      sports: [{ name: "Fútbol", leagues: [{ name: "Serie A", events: [
+        fixture("feature", "Como vs Bologna"), { ...fixture("live-match", "Lecce vs Sassuolo"), score: rawScore },
+      ] }] }],
+    } });
+    if (path.endsWith("/sports-information")) return route.fulfill({ json: {
+      version: 1, updatedAt: Date.now(), events: score === null ? {} : {
+        "live-match": {
+          originalId: "live-match", provider: "football-data", status: "live",
+          startsAt: instant, observedAt: Date.now(), clock: "32′",
+          participants: [{ name: "Lecce", score }, { name: "Sassuolo", score: 0 }],
+        },
+      },
+    } });
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(`/?mode=${testInfo.project.name === "tv" ? "tv" : "pc"}`);
+  await page.locator('.mundial-nav button[data-home-link="agenda"]').click();
+  const row = page.locator('.agenda-entry[data-event-id="live-match"]');
+  await expect(row.getByText("Sin marcador")).toBeVisible();
+  await row.getByRole("button", { name: "Lecce vs Sassuolo" }).click();
+  const dialog = page.locator("#eventDetail[open]");
+  await expect(dialog.getByText("Marcador pendiente")).toBeVisible();
+  const box = await dialog.boundingBox();
+  expect(Math.abs(box.x + box.width / 2 - page.viewportSize().width / 2)).toBeLessThan(3);
+
+  rawScore = { home: 0, away: 0 };
+  await page.evaluate(() => loadStreamxSchedule({ forceRefresh: true }));
+  await expect(dialog.locator(".mundial-detail-score.is-confirmed")).toHaveText("0 – 0");
+  await expect(row.locator(".agenda-event-link .event-scoreline")).toHaveText("0 — 0");
+
+  score = 1;
+  await page.evaluate(() => {
+    sportsInformationAttemptAt = 0;
+    return loadSportsInformation();
+  });
+  await expect(dialog.locator(".mundial-detail-score.is-confirmed")).toHaveText("1 – 0");
+  await expect(dialog.getByText(/32′/)).toBeVisible();
+  await expect(row.locator(".agenda-event-link .event-scoreline")).toHaveText("1 — 0");
+  await expect(row.locator(".agenda-entry-outcome .event-scoreline")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(row.getByRole("button", { name: "Lecce vs Sassuolo" })).toBeFocused();
+});
+
 test("keeps the agenda and real logo URLs while navigating, searching and opening a signal", async ({ page }, testInfo) => {
   const errors = [];
   const source = "https://streamxhd1.com";
