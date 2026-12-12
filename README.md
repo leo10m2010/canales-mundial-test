@@ -24,8 +24,8 @@ La agenda usa Netlify Functions para evitar CORS. Con `start-server.bat` la bibl
 - `netlify/functions/streamx-events.js`: proxy de agenda StreamX-HD.
 - `netlify/functions/streamx-channels.js`: proxy de canales 24/7 StreamX-HD.
 - `netlify/functions/futbol-libre.js` consulta los metadatos públicos de agenda y catálogo de Fútbol Libre.
-- `netlify/functions/sports-refresh.mjs` actualiza los datos deportivos con los adaptadores de `netlify/functions/lib/sports/`.
-- `netlify/functions/sports-information.mjs` publica la copia de los datos deportivos utilizada por la agenda y el reproductor.
+- `netlify/functions/sports-refresh.js` actualiza los datos deportivos con los adaptadores de `netlify/functions/lib/sports/`.
+- `netlify/functions/sports-information.js` publica la copia de los datos deportivos utilizada por la agenda y el reproductor.
 
 El embed manual acepta URLs directas o iframes con `src`.
 

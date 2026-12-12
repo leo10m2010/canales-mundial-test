@@ -6,6 +6,9 @@
 [build.environment]
   NODE_VERSION = "20"
 
+[functions."sports-refresh"]
+  schedule = "* * * * *"
+
 [images]
   remote_images = [
     'https://r2\.thesportsdb\.com/.*',

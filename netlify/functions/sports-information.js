@@ -1,11 +1,11 @@
-import blobs from "./lib/persistent-cache.js";
-import service from "./lib/sports/service.js";
-import configuration from "./lib/sports/config.js";
-import artwork from "./lib/sports/artwork.js";
+const blobs = require("./lib/persistent-cache");
+const service = require("./lib/sports/service");
+const configuration = require("./lib/sports/config");
+const artwork = require("./lib/sports/artwork");
 
-export default async function (request) {
-  if (request.method !== "GET") return new Response(null, { status: 405, headers: { Allow: "GET" } });
-  const store = blobs.openStore({}, service.STORAGE_NAME);
+exports.handler = async (request) => {
+  if (request.httpMethod !== "GET") return { statusCode: 405, headers: { Allow: "GET" }, body: "" };
+  const store = blobs.openStore(request, service.STORAGE_NAME);
   const stored = await blobs.readRecord(store, service.SNAPSHOT_KEY);
   const config = configuration.loadConfig(process.env, () => {});
   const events = Object.fromEntries(Object.entries(stored?.events || {}).flatMap(([id, event]) => {
@@ -16,10 +16,13 @@ export default async function (request) {
     const externalIds = Object.fromEntries(Object.entries(event.externalIds || {}).filter(([provider]) => config.enabled.has(provider)));
     return [[id, { ...event, participants, externalIds }]];
   }));
-  return Response.json({ version: 1, updatedAt: stored?.updatedAt ?? null, events }, {
+  return {
+    statusCode: 200,
     headers: {
+      "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "public, max-age=0, s-maxage=30, stale-while-revalidate=30",
       "Netlify-CDN-Cache-Control": "public, durable, s-maxage=30, stale-while-revalidate=30",
     },
-  });
-}
+    body: JSON.stringify({ version: 1, updatedAt: stored?.updatedAt ?? null, events }),
+  };
+};
