@@ -102,7 +102,9 @@ test("player controls hide after inactivity and wake on pointer or remote input"
     }, { keepFullscreen: android });
   }, tv);
   await expect(page.locator("#playerStage iframe")).toHaveClass(/is-ready/);
-  await page.clock.install();
+  const clockStart = new Date();
+  await page.clock.install({ time: clockStart });
+  await page.clock.pauseAt(new Date(clockStart.getTime() + 1000));
   const toolbar = page.locator(".mundial-toolbar");
   if (tv) {
     await page.evaluate(() => {
