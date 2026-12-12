@@ -39,7 +39,7 @@ function loadConfig(env = process.env, warn = console.warn) {
   const permissions = json(env.SPORTS_DATA_PERMISSIONS);
   const limits = json(env.SPORTS_DATA_DAILY_LIMITS);
   const enabled = new Map();
-  for (const id of new Set((env.SPORTS_DATA_PROVIDERS || "").toLowerCase().split(/[\s,]+/))) {
+  for (const id of new Set((env.SPORTS_DATA_PROVIDERS ?? "openligadb").toLowerCase().split(/[\s,]+/))) {
     if (!Object.hasOwn(MODE, id)) continue;
     const key = MODE[id].key ? env[MODE[id].key] || (id === "thesportsdb" && env.THESPORTSDB_API_KEY) : "";
     if (id !== "openligadb" && !(typeof permissions[id] === "string" && permissions[id].trim())) {

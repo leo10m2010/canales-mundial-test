@@ -2792,20 +2792,15 @@ textarea:focus {
   backdrop-filter: blur(14px);
 }
 
-.player.is-fullscreen.is-idle .tv-overlay span,
-.player.is-fullscreen.is-idle .tv-overlay small {
+.player.is-idle .tv-overlay span,
+.player.is-idle .tv-overlay small {
   opacity: 0;
 }
 
-.player.is-fullscreen.is-idle .pane-badge,
-.player.is-fullscreen.is-idle .pane-match {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.player.is-fullscreen.is-idle.is-split .pane-badge,
-.player.is-fullscreen.is-idle.is-split .player-pane:focus-within .pane-badge,
-.player.is-fullscreen.is-idle.is-split .pane-match {
+.player.is-idle .pane-badge,
+.player.is-idle .pane-match,
+.player.is-idle.is-split .player-pane:focus-within .pane-badge {
+  visibility: hidden;
   opacity: 0;
   pointer-events: none;
 }

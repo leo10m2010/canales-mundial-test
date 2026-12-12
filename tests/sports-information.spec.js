@@ -4,6 +4,7 @@ const { match, fixture } = require("../netlify/functions/lib/sports/model");
 const { loadConfig } = require("../netlify/functions/lib/sports/config");
 const { refreshSports } = require("../netlify/functions/lib/sports/service");
 const { adapters, findSportsDbParticipants, statusFor } = require("../netlify/functions/lib/sports/adapters");
+const { updateHistory, recordFinals, publicResults } = require("../netlify/functions/lib/sports/history");
 
 const stream = "https://streamxhd1.com/live1.php?stream=";
 const instant = "2026-12-10T23:30:00Z";
@@ -15,6 +16,46 @@ const awayLogo = dark("la");
 const sharks = { id: "18", abbreviation: "SJ", displayName: names[0], logos: [{ href: homeLogo, rel: ["full", "dark"] }] };
 const kings = { id: "8", abbreviation: "LA", displayName: names[1], logos: [{ href: awayLogo, rel: ["full", "dark"] }] };
 const original = { id: "match-sharks", title: names.join(" vs "), names, sport: "hockey", league: "NHL", time: now };
+
+test("results survive removal from the agenda and expire 24 hours after the finish", () => {
+  const day = 86_400_000;
+  const end = now + 165 * 60_000;
+  const current = updateHistory(null, [{ ...original, provider: "StreamX-HD", sources: [] }], now);
+  const archive = recordFinals(current, { [original.id]: {
+    status: "finished", provider: "nhl", participants: [{ score: 1 }, { score: 0 }],
+  } }, end);
+  const reappeared = updateHistory({ events: archive }, [original], end + 60_000);
+  const retained = updateHistory({ events: reappeared }, [], end + day - 1);
+  const [result] = publicResults({ events: retained }, new Set(["nhl"]), end + day - 1);
+  expect(result).toMatchObject({ id: original.id, status: "finished", scores: [1, 0], expiresAt: end + day });
+  expect(result).not.toHaveProperty("sources");
+  expect(publicResults({ events: retained }, new Set(), end + day - 1)[0]).toMatchObject({ status: "elapsed", scores: [] });
+  expect(publicResults({ events: retained }, new Set(["nhl"]), end + day)).toEqual([]);
+});
+
+test("OpenLigaDB refreshes a matchday only when it changes and uses the reported live score", async () => {
+  const paths = [];
+  const job = { provider: "openligadb", scope: "bl1", season: 2026, sport: "soccer" };
+  const row = {
+    matchID: 15, matchDateTimeUTC: instant, leagueName: "Bundesliga",
+    group: { groupOrderID: 8 }, matchIsFinished: false,
+    team1: { teamId: 1, teamName: "Augsburg" }, team2: { teamId: 2, teamName: "Werder Bremen" },
+    goals: [{ scoreTeam1: 1, scoreTeam2: 0 }],
+  };
+  const get = async (url) => {
+    paths.push(new URL(url).pathname);
+    return url.includes("getlastchangedate") ? instant : [row];
+  };
+  const time = now + 30 * 60_000;
+  const initial = await adapters.openligadb.refreshMatchday(job, get, null, time);
+  expect(initial.value[0].status).toBe("live");
+  expect(initial.value[0].participants.map((team) => team.score)).toEqual([1, 0]);
+  const changed = await adapters.openligadb.refreshMatchday(job, get, initial, time);
+  const unchanged = await adapters.openligadb.refreshMatchday(job, get, changed, time);
+  expect(unchanged).toEqual(changed);
+  expect(paths).toEqual(["/getmatchdata/bl1/2026", "/getlastchangedate/bl1/2026/8",
+    "/getmatchdata/bl1/2026/8", "/getlastchangedate/bl1/2026/8"]);
+});
 
 function nhlScoreboard(status = "STATUS_IN_PROGRESS") {
   function competition(id, teamA = kings, teamB = sharks) {

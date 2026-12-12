@@ -46,6 +46,35 @@ test("player reveals a loaded source and preserves context", async ({ page }) =>
   expect(errors).toEqual([]);
 });
 
+test("archived results open a compact dialog and restore the originating row", async ({ page }, testInfo) => {
+  const errors = await preparePage(page, testInfo.project.name === "tv" ? "?mode=tv" : "?mode=pc");
+  await page.evaluate(() => {
+    archivedResults = [{
+      id: "archive-1", title: "Levante vs Deportivo Alavés", names: ["Levante", "Deportivo Alavés"],
+      league: "LaLiga", sport: "soccer", startsAt: new Date(Date.now() - 18 * 60 * 60_000).toISOString(),
+      expiresAt: Date.now() + 4 * 60 * 60_000, status: "finished", scores: [1, 0], provider: "StreamX-HD",
+    }];
+    showHomeView("agenda");
+    setAgendaView("results");
+  });
+  await expect(page.locator("#agendaDateSelect option:checked")).toHaveText("Últimas 24 horas");
+  const row = page.locator('[data-event-id="archive-1"]');
+  await expect(row.locator(".event-scoreline")).toHaveText("1 — 0");
+  await expect(row.locator(".agenda-entry-time")).toHaveText(/\d{1,2}:\d{2} [ap]\. m\./);
+  const match = row.getByRole("button", { name: "Levante vs Deportivo Alavés" });
+  await match.click();
+  const panel = page.getByRole("dialog");
+  await expect(panel).toBeVisible();
+  await expect(row).toBeVisible();
+  await expect(panel.locator(".mundial-detail-score")).toHaveText("1 – 0");
+  await expect(panel.getByText("StreamX-HD", { exact: true })).toBeVisible();
+  expect((await panel.boundingBox()).height).toBeLessThan(page.viewportSize().height * 0.88);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(match).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
 test("a timed-out source fails over once to the next source", async ({ page }) => {
   const errors = await preparePage(page, "?mode=pc&sourceTimeout=1000");
   await page.evaluate(() => {
@@ -81,6 +110,12 @@ test("player controls hide after inactivity and wake on pointer or remote input"
       focusPlayerToolbar();
     });
   } else {
+    await page.evaluate(() => revealControls());
+    await page.clock.fastForward(3000);
+    await expect(toolbar).toBeHidden();
+    const viewport = page.viewportSize();
+    if (testInfo.project.name === "mobile") await page.touchscreen.tap(100, viewport.height - 8);
+    else await page.mouse.move(100, viewport.height - 8);
     await page.getByRole("button", { name: "Pantalla completa", exact: true }).click();
     await expect(page.locator("#player")).toHaveClass(/is-fullscreen/);
   }
@@ -97,7 +132,7 @@ test("player controls hide after inactivity and wake on pointer or remote input"
   } else {
     const viewport = page.viewportSize();
     if (testInfo.project.name === "mobile") await page.touchscreen.tap(100, viewport.height - 8);
-    else await page.mouse.move(100, viewport.height - 8);
+    else await page.mouse.move(110, viewport.height - 8);
   }
   await expect(toolbar).toBeVisible();
   await page.getByRole("button", { name: "Opciones" }).click();

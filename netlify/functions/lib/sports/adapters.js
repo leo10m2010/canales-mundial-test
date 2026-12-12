@@ -1,9 +1,10 @@
-const { fixture } = require("./model");
+const { fixture, score } = require("./model");
 const { list, str } = require("./agenda");
 
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports/";
 const NHL = "https://api-web.nhle.com/v1/score/";
-const OPENLIGA = "https://api.openligadb.de/getmatchdata/bl1/";
+const OPENLIGA = "https://api.openligadb.de/";
+const OPENLIGA_HEADERS = { "User-Agent": "MundialPlus/5 (+https://github.com/leo10m2010/canales-mundial-test)" };
 const FOOTBALL_DATA = "https://api.football-data.org/v4/competitions/";
 const API_FOOTBALL = "https://v3.football.api-sports.io/fixtures";
 const SPORTSDB = "https://www.thesportsdb.com/api/v1/json/";
@@ -99,15 +100,25 @@ function nhlFixtures(data) {
   });
 }
 
-function openLigaFixtures(data) {
+function openLigaFixtures(data, job) {
   return requireList(data).map((game) => {
     const final = list(game.matchResults).find((entry) => entry.resultTypeID === 2);
     const half = list(game.matchResults).find((entry) => entry.resultTypeID === 1);
-    const current = final || half;
+    const goalScores = list(game.goals).map((goal) => [score(goal.scoreTeam1), score(goal.scoreTeam2)]);
+    const lastGoal = goalScores.filter((scores) => scores.every((value) => value !== null))
+      .sort(([a, b], [c, d]) => c + d - a - b)[0];
+    const finished = game.matchIsFinished === true;
+    const elapsed = (job.now ?? Date.now()) - Date.parse(game.matchDateTimeUTC);
+    const live = !finished && elapsed >= 0 && elapsed <= 3 * 60 * 60_000 && Boolean(lastGoal || half);
+    const halfGoals = (half?.pointsTeam1 ?? 0) + (half?.pointsTeam2 ?? 0);
+    const scores = finished ? [final?.pointsTeam1, final?.pointsTeam2]
+      : live && lastGoal && lastGoal[0] + lastGoal[1] > halfGoals ? lastGoal
+        : live ? [half?.pointsTeam1, half?.pointsTeam2] : [];
     return {
       id: game.matchID, time: game.matchDateTimeUTC, league: game.leagueName || "Bundesliga", country: "Germany",
-      status: game.matchIsFinished === true ? "finished" : null,
-      participants: [[game.team1, current?.pointsTeam1, "home"], [game.team2, current?.pointsTeam2, "away"]].map(([team, score, side]) => ({
+      status: finished ? "finished" : live ? "live" : null,
+      matchday: game.group?.groupOrderID,
+      participants: [[game.team1, scores[0], "home"], [game.team2, scores[1], "away"]].map(([team, score, side]) => ({
         id: team?.teamId, name: team?.teamName, aliases: [team?.shortName], logo: team?.teamIconUrl, score, side,
       })),
     };
@@ -248,7 +259,7 @@ const adapters = {
     (data) => requireList(data?.standings).map((team) => ({
       abbreviation: team.teamAbbrev?.default, name: team.teamName?.default, logo: team.teamLogo,
     }))),
-  openligadb: adapter((job) => [OPENLIGA + job.season], openLigaFixtures),
+  openligadb: adapter((job) => [OPENLIGA + "getmatchdata/" + job.scope + "/" + job.season, OPENLIGA_HEADERS], openLigaFixtures),
   "football-data": adapter((job, key) => [FOOTBALL_DATA + job.league + "/matches?dateFrom=" + job.day + "&dateTo=" + job.day,
     { "X-Auth-Token": key }], footballDataFixtures),
   "api-football": adapter((job, key) => [API_FOOTBALL + "?season=" + job.season + "&league=" + job.league + "&date=" + job.day,
@@ -260,6 +271,25 @@ const adapters = {
     if (job.scope) query.set("l", job.scope);
     return [SPORTSDB + encodeURIComponent(key) + "/eventsday.php?" + query];
   }, dbFixtures),
+};
+
+adapters.openligadb.refreshMatchday = async (job, get, previous, now) => {
+  const timedJob = { ...job, now };
+  const closest = previous?.value?.reduce((best, row) =>
+    !best || Math.abs(row.time - now) < Math.abs(best.time - now) ? row : best, null);
+  if (!Number.isInteger(closest?.matchday) || Math.abs(closest.time - now) > 4 * 60 * 60_000) {
+    return { value: await adapters.openligadb.getFixtures(timedJob, get) };
+  }
+  const group = job.scope + "/" + job.season + "/" + closest.matchday;
+  const changedAt = await get(OPENLIGA + "getlastchangedate/" + group, OPENLIGA_HEADERS);
+  if (typeof changedAt !== "string" || !Number.isFinite(Date.parse(changedAt))) throw new Error("invalid_schema");
+  if (previous.group === group && previous.changedAt === changedAt) {
+    return { value: previous.value, group, changedAt };
+  }
+  const rows = openLigaFixtures(await get(OPENLIGA + "getmatchdata/" + group, OPENLIGA_HEADERS), timedJob)
+    .map((row) => fixture(row, timedJob)).filter(Boolean);
+  if (!rows.length) throw new Error("invalid_fixtures");
+  return { value: [...previous.value.filter((row) => row.matchday !== closest.matchday), ...rows], group, changedAt };
 };
 
 module.exports = { adapters, statusFor, displayPeriod, espnArtwork, findSportsDbParticipants };

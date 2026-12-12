@@ -302,6 +302,7 @@ const supplementalFeeds = new Map();
 const checkedPlayback = new Map();
 const brokenBadges = new Map();
 let sportsInformation = new Map();
+let archivedResults = [];
 let sportsInformationSignature = "";
 let sportsInformationPending;
 let sportsInformationUpdatedAt = 0;
@@ -980,7 +981,7 @@ function renderProviderStatus(eventsForBadges = buildAgendaEvents()) {
     entry.append(createProviderBadge(provider), createElement("span", "",
       `Agenda: ${events} (${labels[status.events]}) · Catálogo: ${channels} (${labels[status.channels]}) · Fuentes habilitadas: ${sources}`));
     if (entryInfo) entry.append(createElement("span", "", `Actualización cada ${entryInfo.refreshSeconds} s`));
-    if (checkedAt) entry.append(createElement("span", "", `Última actualización: ${new Date(checkedAt).toLocaleString("es-PE", { timeZone: PERU_TIME_ZONE })}`));
+    if (checkedAt) entry.append(createElement("span", "", "Última actualización · " + formatPeruTime(new Date(checkedAt))));
     if (inventory) entry.append(createElement("span", "",
       `Fuentes identificadas: ${inventory.identified || 0} · Sin disponibilidad comprobada: ${inventory.unavailable || 0}`));
     if (inventory?.pendingHosts?.length) entry.append(createElement("span", "", `Dominios pendientes: ${inventory.pendingHosts.join(", ")}`));
@@ -1097,7 +1098,8 @@ function loadSportsInformation() {
     if (payload?.version !== 1 || !payload.events || Array.isArray(payload.events) || typeof payload.events !== "object") return;
     const next = new Map(Object.entries(payload.events).filter(([id, event]) =>
       event?.originalId === id && Array.isArray(event.participants)));
-    const signature = JSON.stringify([...next].map(([id, { observedAt, ...event }]) => [id, event]));
+    archivedResults = Array.isArray(payload.results) ? payload.results : [];
+    const signature = JSON.stringify([[...next].map(([id, { observedAt, ...event }]) => [id, event]), archivedResults]);
     sportsInformation = next;
     sportsInformationUpdatedAt = Number(payload.updatedAt) || 0;
     if (signature !== sportsInformationSignature) {
@@ -1112,8 +1114,10 @@ function loadSportsInformation() {
 }
 
 function refreshSportsOnOpenViews() {
-  if (homeView === "detalle" && detailEvent) {
-    const detail = buildAgendaEvents().find((event) => event.id === detailEvent.id);
+  if (detailEvent) {
+    const events = buildAgendaEvents();
+    const detail = (detailEvent.archived || selectedAgendaView === "results" ? buildResultsEvents(events) : events)
+      .find((event) => event.id === detailEvent.id || event.alternateIds?.includes(detailEvent.id));
     if (detail) openEventDetail(detail, { refresh: true });
   }
   for (const paneId of Object.values(PLAYER_PANES)) {
@@ -1239,12 +1243,9 @@ function isWorldCupEvent(event, league) {
 }
 
 function parseNullableScore(value) {
-  if (value === null || value === undefined || value === "") {
-    return null;
-  }
-
+  if (typeof value !== "number" && (typeof value !== "string" || !/^\d+$/.test(value.trim()))) return null;
   const score = Number(value);
-  return Number.isFinite(score) ? score : null;
+  return Number.isSafeInteger(score) && score >= 0 ? score : null;
 }
 
 function getOrientedScore(displayHome, displayAway, sourceHome, sourceAway, homeScore, awayScore) {
@@ -1565,6 +1566,50 @@ function buildAgendaEvents() {
     .map((event) => buildAgendaEvent(event)).sort(sortAgendaEvents);
 }
 
+function buildResultsEvents(events) {
+  const now = Date.now();
+  const results = events.filter((event) => {
+    const start = (event.sportsDate || event.parsedDate)?.getTime();
+    return event.statusInfo.key === "finished" && start + (event.duration + event.extraTime) * 60_000 > now - 86_400_000;
+  });
+  for (const record of archivedResults) {
+    if (!record?.id || !record.title || record.expiresAt <= now) continue;
+    const parsedDate = new Date(record.startsAt);
+    if (!Number.isFinite(parsedDate.getTime())) continue;
+    const [homeTeam, awayTeam] = Array.isArray(record.names) ? record.names : [];
+    const [homeScore, awayScore] = Array.isArray(record.scores) ? record.scores : [];
+    const event = buildAgendaEvent({
+      id: record.id, title: record.title, parsedDate, homeTeam, awayTeam, homeScore, awayScore,
+      homeLogo: record.homeLogo, awayLogo: record.awayLogo, leagueName: record.league,
+      sportKey: getSportKey(record.sport), sportName: record.sport, country: record.country,
+      providers: [record.provider].filter(Boolean), sources: [], metadataOnly: true,
+      archived: true, archiveStatus: record.status, scoreProvider: record.scoreProvider,
+    });
+    const identity = eventIdentity(event);
+    const counterpart = (candidate) => candidate.id === event.id || candidate.alternateIds?.includes(event.id)
+      || (eventIdentity(candidate) === identity && Math.abs((candidate.parsedDate?.getTime() ?? Infinity) - parsedDate.getTime()) <= 30 * 60_000);
+    if (events.some((candidate) => counterpart(candidate) && ["live", "halftime", "postponed", "suspended", "scheduled"].includes(candidate.sports?.status))) continue;
+    const index = results.findIndex(counterpart);
+    if (index < 0) results.push(event);
+    else {
+      const existing = results[index];
+      const providers = [...new Set([...(existing.providers || []), ...event.providers])];
+      const verified = ["FINALIZADO", "CANCELADO"].includes(event.statusInfo.label);
+      if (verified && (existing.statusInfo.label === "HORARIO CONCLUIDO" || getAgendaScorePair(existing).includes("-"))) {
+        const existingScores = getAgendaScorePair(existing);
+        const scores = getAgendaScorePair(event);
+        const existingTeams = [existing.homeTeam, existing.awayTeam].map(canonicalTeamName);
+        const archivedTeams = [event.homeTeam, event.awayTeam].map(canonicalTeamName);
+        if (existingTeams[0] && existingTeams[0] === archivedTeams[1] && existingTeams[1] === archivedTeams[0]) scores.reverse();
+        const useArchiveScore = scores.every((value) => value !== "-");
+        results[index] = { ...existing, providers, statusInfo: event.statusInfo, scoreProvider: useArchiveScore ? event.scoreProvider : existing.scoreProvider,
+          homeScore: useArchiveScore ? scores[0] : existingScores[0], awayScore: useArchiveScore ? scores[1] : existingScores[1] };
+      } else results[index] = { ...existing, providers };
+    }
+  }
+  return results.sort(sortAgendaEvents);
+}
+
 function isBrokenBadge(url) {
   return (brokenBadges.get(url) || 0) > Date.now();
 }
@@ -1727,12 +1772,12 @@ function ensureSelectedAgendaDate(events) {
     return dates;
   }
 
-  if (agendaDateManuallySelected && dates.includes(selectedAgendaDate)) {
+  if (agendaDateManuallySelected && (dates.includes(selectedAgendaDate) || (selectedAgendaView === "results" && !selectedAgendaDate))) {
     return dates;
   }
 
-  selectedAgendaDate = dates.includes(today) ? today : selectedAgendaView === "results"
-    ? dates.at(-1) : dates.find((dateKey) => dateKey > today) || dates.at(-1);
+  selectedAgendaDate = selectedAgendaView === "results" ? "" : dates.includes(today) ? today
+    : dates.find((dateKey) => dateKey > today) || dates.at(-1);
   agendaDateManuallySelected = false;
 
   return dates;
@@ -1754,6 +1799,7 @@ function formatAgendaDateTabLabel(dateKey) {
   }
 
   const today = getPeruDateKey();
+  const yesterday = getPeruDateKey(new Date(dateFromPeruKey(today).getTime() - 86400000));
   const tomorrow = getPeruDateKey(new Date(dateFromPeruKey(today).getTime() + 86400000));
   const formatted = new Intl.DateTimeFormat("es-PE", {
     timeZone: PERU_TIME_ZONE,
@@ -1765,6 +1811,7 @@ function formatAgendaDateTabLabel(dateKey) {
   if (dateKey === today) {
     return `Hoy · ${formatted}`;
   }
+  if (dateKey === yesterday) return "Ayer · " + formatted;
 
   if (dateKey === tomorrow) {
     return `Mañana · ${formatted}`;
@@ -2138,8 +2185,9 @@ function updateHighlightsCard(events) {
   const status = featured.statusInfo;
   const isLive = status.key === "live";
   const poster = firstImageUrl(featured.matchThumb, featured.eventLogo, featured.leagueLogo);
+  const [homeScore, awayScore] = getAgendaScorePair(featured);
   const key = JSON.stringify([featured.id, status.key, featured.title, featured.homeLogo, featured.awayLogo,
-    poster, servers.map((server) => server.sourceUrl)]);
+    homeScore, awayScore, featured.sports?.clock, poster, servers.map((server) => server.sourceUrl), featured.providers]);
   card.hidden = false;
   card.dataset.featuredEvent = String(featured.id);
   applyPagePalette(featured);
@@ -2158,13 +2206,13 @@ function updateHighlightsCard(events) {
 
   const info = createElement("div", "billboard-info");
   info.append(createElement("span", "mundial-hero-status is-" + status.key,
-    isLive ? "En vivo" : getEventTimingText(featured, status)));
+    isLive && !featured.sports?.clock ? "En vivo" : getEventTimingText(featured, status)));
 
   if (featured.hasTeams) {
     const teams = createElement("h1", "bb-teams");
     teams.append(
       createBillboardTeam(featured.homeTeam, featured.homeLogo, featured.homeBadge, featured.sportKey),
-      createElement("span", "bb-vs", "vs."),
+      createElement("span", "bb-vs", homeScore !== "-" && awayScore !== "-" ? homeScore + " – " + awayScore : "vs."),
       createBillboardTeam(featured.awayTeam, featured.awayLogo, featured.awayBadge, featured.sportKey),
     );
     info.append(teams);
@@ -2174,6 +2222,7 @@ function updateHighlightsCard(events) {
 
   const league = cleanText(featured.leagueName || featured.sportName);
   if (league) info.append(createElement("p", "mundial-hero-league", league));
+  info.append(createAgendaProviders(featured));
 
   const actions = createElement("div", "bb-actions");
   const play = createElement("button", "bb-play mundial-primary");
@@ -2182,7 +2231,7 @@ function updateHighlightsCard(events) {
   play.append(createPlayIcon(), createElement("span", "", isLive && servers.length ? "Ver partido" : "Ver detalle"));
   play.addEventListener("click", () => {
     if (isLive && servers.length) playEventSignal(featured, servers[0]);
-    else openEventDetail(featured);
+    else openEventDetail(featured, { trigger: play });
   });
   const agenda = createElement("button", "mundial-secondary", "Ver agenda");
   agenda.type = "button";
@@ -2242,12 +2291,13 @@ function createPlayIcon() {
 function renderAgenda() {
   const allEvents = buildAgendaEvents();
   renderProviderStatus(allEvents);
-  agendaProvider = renderProviderFilters(dom.agendaProviderFilters, allEvents, agendaProvider, (provider) => {
+  const visibleViewEvents = selectedAgendaView === "results" ? buildResultsEvents(allEvents) : allEvents;
+  agendaProvider = renderProviderFilters(dom.agendaProviderFilters, visibleViewEvents, agendaProvider, (provider) => {
     agendaProvider = provider;
     agendaDateManuallySelected = false;
     renderAgenda();
   });
-  const providerEvents = agendaProvider ? allEvents.filter((event) => event.providers?.includes(agendaProvider)) : allEvents;
+  const providerEvents = agendaProvider ? visibleViewEvents.filter((event) => event.providers?.includes(agendaProvider)) : visibleViewEvents;
   const worldcupAgendaEvents = providerEvents.filter((event) => isWorldCupEvent(event, { name: event.leagueName }));
   const availableAgendaSports = ensureSelectedAgendaSport(providerEvents, worldcupAgendaEvents);
   const sourceAgendaEvents = selectedAgendaSport === WORLDCUP_CATEGORY ? worldcupAgendaEvents : providerEvents;
@@ -2256,7 +2306,7 @@ function renderAgenda() {
   const availableDates = ensureSelectedAgendaDate(viewEvents);
   const agendaEvents = getAgendaEventsForSelectedDate(viewEvents).filter((event) =>
     !agendaLiveOnly || event.statusInfo.key === "live");
-  const activeFocusKey = document.activeElement?.dataset?.tvFocusKey || "";
+  const activeFocusKey = detailEvent ? "" : document.activeElement?.dataset?.tvFocusKey || "";
 
   dom.agendaRows.replaceChildren();
   dom.agendaFeatured.hidden = true;
@@ -2264,8 +2314,9 @@ function renderAgenda() {
   const choices = [["all", "Todos los deportes"], ...availableAgendaSports.map(({ key, label }) => [key, label])];
   if (worldcupAgendaEvents.length) choices.splice(1, 0, [WORLDCUP_CATEGORY, "Mundial"]);
   setAgendaOptions(dom.agendaSportSelect, choices, selectedAgendaSport);
-  setAgendaOptions(dom.agendaDateSelect, availableDates.length ? availableDates.map((date) =>
-    [date, formatAgendaDateTabLabel(date).replace(/^(?:Hoy|Mañana) · /, "")]) : [["", "Fecha"]], selectedAgendaDate);
+  const dateChoices = availableDates.map((date) => [date, formatAgendaDateTabLabel(date).replace(/^(?:Hoy|Mañana) · /, "")]);
+  if (selectedAgendaView === "results") dateChoices.unshift(["", "Últimas 24 horas"]);
+  setAgendaOptions(dom.agendaDateSelect, dateChoices.length ? dateChoices : [["", "Fecha"]], selectedAgendaDate);
   dom.agendaDateSelect.disabled = !availableDates.length;
   dom.agendaDayLabel.textContent = selectedAgendaView === "all" && selectedAgendaDate && selectedAgendaDate !== getPeruDateKey()
     ? "Por fecha" : "Hoy";
@@ -2288,7 +2339,7 @@ function renderAgenda() {
   }
 
   if (!sourceAgendaEvents.length) {
-    setAgendaStatus("No hay eventos disponibles por ahora.", false, true);
+    setAgendaStatus(selectedAgendaView === "results" ? "Aún no hay resultados recientes." : "No hay eventos disponibles por ahora.", false, true);
     return;
   }
 
@@ -2354,13 +2405,9 @@ function hasPlayableServers(event) {
   return servers.length > 0;
 }
 
-const agendaClockFormat = new Intl.DateTimeFormat("es-PE", {
-  timeZone: PERU_TIME_ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-});
-
 function formatAgendaClock(event) {
   const date = event.sportsDate || event.parsedDate || event.worldcupGame?.parsedDate;
-  return date ? agendaClockFormat.format(date) : "—";
+  return date ? formatPeruTime(date) : "—";
 }
 
 function createAgendaEventLink(event, withTeams) {
@@ -2378,14 +2425,14 @@ function createAgendaEventLink(event, withTeams) {
       button.append(team);
     }
   }
-  button.addEventListener("click", () => openEventDetail(event));
+  button.addEventListener("click", () => openEventDetail(event, { trigger: button }));
   return button;
 }
 
 function createAgendaWatch(event, featured = false) {
   const servers = event.serverItems || getEventServerItems(event);
   const label = servers.length ? (featured ? "Ver partido" : "Ver transmisión")
-    : event.metadataOnly ? "Solo información" : "No disponible";
+    : event.archived ? "Solo resultado" : event.metadataOnly ? "Solo información" : "No disponible";
   const button = createElement("button", featured ? "mundial-primary agenda-feature-play" : "agenda-row-watch");
   button.type = "button";
   button.disabled = !servers.length;
@@ -2400,8 +2447,10 @@ function createAgendaWatch(event, featured = false) {
 
 function createAgendaProviders(event) {
   const providers = createElement("span", "agenda-entry-providers");
-  if (event.providers?.some((provider) => provider !== STREAMX_PROVIDER)) {
-    providers.append(...event.providers.map(createProviderBadge));
+  for (const provider of new Set(event.providers || [])) {
+    const badge = createProviderBadge(provider);
+    if (!event.serverItems?.some((source) => source.type === provider)) badge.title = "Agenda de " + provider;
+    providers.append(badge);
   }
   return providers;
 }
@@ -2411,9 +2460,9 @@ function createAgendaRow(event) {
   row.dataset.eventId = event.id;
   const status = event.statusInfo;
   const time = createElement("div", "agenda-entry-time", formatAgendaClock(event));
-  if (status.key === "live") {
+  if (status.key === "live" && event.sports?.clock) {
     time.classList.add("is-live");
-    time.textContent = [event.sports?.period, event.sports?.clock].filter(Boolean).join(" · ") || status.label;
+    time.textContent = [event.sports.period, event.sports.clock].filter(Boolean).join(" · ");
   }
   const eventLink = createAgendaEventLink(event, true);
   const labels = createElement("div", "agenda-entry-labels");
@@ -2422,9 +2471,18 @@ function createAgendaRow(event) {
   const [homeScore, awayScore] = getAgendaScorePair(event);
   const sets = getAgendaSets(event);
   if (homeScore !== "-" && awayScore !== "-") outcome.append(createElement("strong", "event-scoreline", homeScore + " — " + awayScore));
+  else if (!sets && ["live", "finished"].includes(status.key) && status.label !== "CANCELADO") {
+    outcome.append(createElement("span", "agenda-score-pending", "Sin marcador"));
+  }
   if (sets) outcome.append(createElement("span", "agenda-sets", sets));
   outcome.append(createElement("span", "agenda-entry-status" + (status.key === "live" ? " is-live" : ""), status.label));
   if (event.sports?.stale) outcome.append(createElement("span", "agenda-entry-status", "Dato anterior"));
+  const scoreProvider = event.sports?.provider || event.scoreProvider;
+  if (scoreProvider === "openligadb" && homeScore !== "-" && awayScore !== "-") {
+    const credit = createElement("small", "agenda-score-credit", "OpenLigaDB · ODbL");
+    credit.title = "Datos de OpenLigaDB bajo ODbL 1.0";
+    outcome.append(credit);
+  }
   const buttons = createElement("div", "agenda-entry-actions");
   const favorite = createSaveButton(event, true);
   const detail = createElement("span", "agenda-row-more");
@@ -2465,7 +2523,7 @@ function createAgendaFeatured(event) {
     score.append(createEventVisualMark(event.homeLogo, event.homeBadge, event.sportKey, "is-home"));
   }
   if (home !== "-" && away !== "-") score.append(createElement("strong", "event-scoreline", home + " — " + away));
-  else score.append(createElement("strong", "agenda-feature-clock", event.sports?.clock || formatAgendaClock(event)));
+  else score.append(createElement("span", "agenda-score-pending", "Marcador pendiente"));
   if (event.hasTeams) {
     score.append(createEventVisualMark(event.awayLogo, event.awayBadge, event.sportKey, "is-away"));
   }
@@ -2511,7 +2569,8 @@ function getEventTimingText(event, status = event.statusInfo || getAgendaStatus(
       sports.period, sports.clock, stale ? "Datos desactualizados" : ""].filter(Boolean).join(" · ");
   }
   if (status.key === "live") return "Ahora en juego";
-  if (status.key === "finished") return "Evento finalizado";
+  if (status.key === "finished") return status.label === "HORARIO CONCLUIDO" ? "Horario concluido"
+    : status.label === "CANCELADO" ? "Cancelado" : "Evento finalizado";
   const date = event.sportsDate || event.parsedDate || event.worldcupGame?.parsedDate;
   if (!date) return "Horario por confirmar";
   if (sports?.stale) return formatAgendaTime(event) + " · " + formatAgendaDayShort(event) + " · Datos desactualizados";
@@ -2566,6 +2625,10 @@ function createEventVisualMark(logo, badge, sport, className) {
 }
 
 function getAgendaStatus(event) {
+  if (event.archived) {
+    const label = { finished: "FINALIZADO", canceled: "CANCELADO", elapsed: "HORARIO CONCLUIDO" }[event.archiveStatus];
+    if (label) return { key: "finished", label };
+  }
   switch (event.sports?.status) {
     case "live": return { key: "live", label: "EN VIVO" };
     case "halftime": return { key: "live", label: "DESCANSO" };
@@ -2652,7 +2715,7 @@ function restoreTvHomeFocus(activeFocusKey) {
 function getAgendaScorePair(event) {
   if (event.sports && event.sports.status !== "scheduled" && event.sports.participants.length === 2) {
     const values = event.sports.participants.map((team) => Number.isFinite(team.score) ? String(team.score) : "-");
-    if (values.some((value) => value !== "-")) return values;
+    if (values.every((value) => value !== "-")) return values;
   }
   const game = event.worldcupGame;
 
@@ -2667,6 +2730,11 @@ function getAgendaScorePair(event) {
     ];
   }
 
+  if (["live", "finished"].includes((event.statusInfo || getAgendaStatus(event)).key)) {
+    const scores = [event.homeScore ?? event.score?.home, event.awayScore ?? event.score?.away]
+      .map(parseNullableScore);
+    if (scores.every((value) => Number.isSafeInteger(value) && value >= 0)) return scores.map(String);
+  }
   return ["-", "-"];
 }
 
@@ -2754,7 +2822,7 @@ function getStreamxStatus(event) {
   }
 
   if (now > end) {
-    return { key: "finished", label: "FINALIZADO" };
+    return { key: "finished", label: "HORARIO CONCLUIDO" };
   }
 
   return { key: "upcoming", label: "PRONTO" };
@@ -2850,13 +2918,12 @@ function formatStreamxTime(event) {
   return formatPeruTime(date);
 }
 
+const peruClockFormat = new Intl.DateTimeFormat("es-PE", {
+  timeZone: PERU_TIME_ZONE, hour: "numeric", minute: "2-digit", hourCycle: "h12",
+});
+
 function formatPeruTime(date) {
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: PERU_TIME_ZONE,
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  }).format(date);
+  return peruClockFormat.format(date).replace(/\u00a0/g, " ");
 }
 
 function formatStreamxDate(event) {
@@ -4153,7 +4220,6 @@ function syncFullscreenButton() {
 
 function shouldAutoHideControls() {
   return !dom.player.hidden
-    && (dom.player.classList.contains("is-fullscreen") || document.body.classList.contains("android-tv-app"))
     && dom.playerOptions.hidden && !dom.channelSwitcher.classList.contains("is-open");
 }
 
@@ -4601,7 +4667,7 @@ async function closePlayer(options = {}) {
 
 async function handleBackNavigation() {
   if (dom.player.hidden) {
-    if (homeView === "detalle") closeEventDetail();
+    if (detailEvent) closeEventDetail();
     return;
   }
   if (!dom.playerOptions.hidden) {
@@ -4773,6 +4839,24 @@ function moveTvHomeFocus(direction) {
 }
 
 function handleHomeRemoteAction(event, action) {
+  if (detailEvent) {
+    if (action === "back") {
+      event.preventDefault();
+      closeEventDetail();
+      return true;
+    }
+    if (isTvMode() && ["up", "down", "left", "right"].includes(action)) {
+      event.preventDefault();
+      moveSpatialFocus(getEventDetailControls(), action);
+      return true;
+    }
+    if (isTvMode() && action === "ok") {
+      event.preventDefault();
+      clickFocusedButton();
+      return true;
+    }
+    return false;
+  }
   if (agendaTvPicker) {
     if (action === "back") {
       event.preventDefault();
@@ -4790,11 +4874,6 @@ function handleHomeRemoteAction(event, action) {
       moveTvHomeFocus(action);
       return true;
     }
-  }
-  if (action === "back" && homeView === "detalle") {
-    event.preventDefault();
-    closeEventDetail();
-    return true;
   }
   if (!isTvMode()) {
     return false;
@@ -4869,6 +4948,13 @@ function handlePlayerRemoteAction(event, action) {
     return true;
   }
 
+  if (isTvMode() && dom.player.classList.contains("is-idle")
+      && ["up", "down", "left", "right", "ok"].includes(action)) {
+    event.preventDefault();
+    focusPlayerToolbar();
+    return true;
+  }
+
   if (isTvMode() && (dom.playerToolbar.contains(document.activeElement) || document.activeElement === dom.closeButton)) {
     if (action === "ok") {
       event.preventDefault();
@@ -4887,10 +4973,6 @@ function handlePlayerRemoteAction(event, action) {
 
   if (action === "ok" && isTvMode()) {
     event.preventDefault();
-    if (dom.player.classList.contains("is-idle")) {
-      focusPlayerToolbar();
-      return true;
-    }
     toggleChannelSwitcher(true, { focus: true, paneId: activePaneId });
     revealControls();
     return true;
@@ -4999,6 +5081,7 @@ function startAutoRefresh() {
 
 function showHomeView(view, { focus = true, scroll = true } = {}) {
   closeAgendaTvPicker();
+  if (detailEvent) closeEventDetail();
   const previousView = homeView;
   homeView = view;
   dom.setupPanel.dataset.homeView = view;
@@ -5007,12 +5090,10 @@ function showHomeView(view, { focus = true, scroll = true } = {}) {
   dom.channelsPanel.hidden = !["inicio", "canales"].includes(view);
   dom.favoritesPanel.hidden = view !== "favoritos";
   dom.searchPanel.hidden = view !== "buscar";
-  dom.eventDetail.hidden = view !== "detalle";
   dom.form.hidden = view !== "canales";
 
-  const section = view === "detalle" ? "agenda" : view;
   dom.setupPanel.querySelectorAll(".mundial-nav [data-home-link]:not(.mundial-wordmark)").forEach((button) => {
-    if (button.dataset.homeLink === section) button.setAttribute("aria-current", "page");
+    if (button.dataset.homeLink === view) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
   if (view === "favoritos") renderSavedEvents();
@@ -5027,7 +5108,6 @@ function showHomeView(view, { focus = true, scroll = true } = {}) {
       canales: dom.channelsTitle,
       favoritos: dom.favoritesTitle,
       buscar: dom.globalSearch,
-      detalle: dom.eventDetail.querySelector("h2"),
     }[view];
     target?.focus({ preventScroll: true });
   }
@@ -5104,6 +5184,7 @@ function createSearchEventResult(event, includeArtwork) {
   result.classList.toggle("has-artwork", Boolean(poster));
   const copy = createElement("span", "mundial-search-copy");
   copy.append(createElement("strong", "", title), createElement("small", "", cleanText(event.leagueName || event.sportName)));
+  copy.append(createAgendaProviders(event));
   const status = event.statusInfo;
   const aside = createElement("span", "mundial-search-summary");
   aside.append(createElement("span", status.key === "live" ? "is-live" : "",
@@ -5111,8 +5192,9 @@ function createSearchEventResult(event, includeArtwork) {
       ? formatAgendaClock(event) : status.label));
   const [home, away] = getAgendaScorePair(event);
   if (home !== "-" && away !== "-") aside.append(createElement("strong", "", home + " – " + away));
+  else if (status.key === "live") aside.append(createElement("small", "", "Sin marcador"));
   result.append(visual, copy, aside);
-  result.addEventListener("click", () => openEventDetail(event));
+  result.addEventListener("click", () => openEventDetail(event, { trigger: result }));
   return result;
 }
 
@@ -5155,7 +5237,7 @@ function createEventTile(event) {
     caption.append(providers);
   }
   tile.append(art, caption);
-  tile.addEventListener("click", () => openEventDetail(event));
+  tile.addEventListener("click", () => openEventDetail(event, { trigger: tile }));
   return tile;
 }
 
@@ -5237,25 +5319,33 @@ function playEventSignal(event, signal) {
   const source = playlist.find((item) => item.sourceUrl === signal.sourceUrl)
     || playlist.find((item) => item.sourceKey === signal.sourceKey) || playlist[0];
   if (!source) return;
+  if (detailEvent) closeEventDetail();
   openItem(source, { playlist, playlistTitle: "Señales de " + event.title, match: event });
 }
 
-function openEventDetail(event, { refresh = false } = {}) {
+function openEventDetail(event, { refresh = false, trigger = document.activeElement } = {}) {
+  if (!event) return;
   const focus = refresh ? document.activeElement?.dataset?.tvFocusKey : "";
-  if (!refresh) detailReturn = { view: homeView, element: document.activeElement, scroll: window.scrollY };
+  const scroll = refresh ? dom.eventDetail.scrollTop : 0;
+  if (!refresh) {
+    closeAgendaTvPicker();
+    detailReturn = trigger;
+  }
   detailEvent = event;
   const status = event.statusInfo || getAgendaStatus(event);
   const servers = event.serverItems || getEventServerItems(event);
 
   const back = createElement("button", "mundial-secondary mundial-detail-back");
   back.type = "button";
-  back.append(svgIcon("m15 5-7 7 7 7"), createElement("span", "", "Atrás"));
+  back.dataset.tvFocusKey = "event-close";
+  back.setAttribute("aria-label", "Atrás");
+  back.title = "Cerrar ficha";
+  back.append(svgIcon("m6 6 12 12M18 6 6 18"));
   back.addEventListener("click", closeEventDetail);
 
   const hero = createElement("div", "mundial-detail-hero");
-  const poster = firstImageUrl(event.matchThumb, event.image, event.background);
-  if (poster) hero.append(makeLeagueBadge(poster, "mundial-detail-art"));
   const content = createElement("div", "mundial-detail-content");
+  content.append(createElement("p", "mundial-hero-league", cleanText(event.leagueName || event.sportName)));
   content.append(createElement("span", "mundial-hero-status is-" + status.key,
     !event.sports?.status && status.key === "live" ? "En vivo" : getEventTimingText(event, status)));
   const title = createElement("h2", "mundial-detail-title");
@@ -5270,36 +5360,43 @@ function openEventDetail(event, { refresh = false } = {}) {
   } else {
     title.textContent = getEventDisplayCopy(event).title;
   }
-  content.append(title, createElement("p", "mundial-hero-league", cleanText(event.leagueName || event.sportName)));
+  content.append(title);
+  if (event.hasTeams && ["live", "finished"].includes(status.key) && status.label !== "CANCELADO"
+      && getAgendaScorePair(event).includes("-")) {
+    content.append(createElement("p", "mundial-provider-note", "Marcador pendiente"));
+  }
   const sets = getAgendaSets(event);
   if (sets) content.append(createElement("p", "mundial-provider-note", sets));
-  const sportsProvider = SPORT_INFORMATION_PROVIDERS[event.sports?.provider];
+  const scoreProvider = event.sports?.provider || event.scoreProvider;
+  const sportsProvider = SPORT_INFORMATION_PROVIDERS[scoreProvider];
   if (sportsProvider) {
-    const source = createElement(event.sports.credit ? "a" : "p", "mundial-provider-note",
-      "Datos deportivos · " + (event.sports.credit || sportsProvider));
-    if (event.sports.credit) {
-      source.href = SPORTS_CREDIT_LINKS[event.sports.provider];
+    const credit = event.sports?.credit || (scoreProvider === "openligadb" && "OpenLigaDB · ODbL");
+    const creditLink = credit && SPORTS_CREDIT_LINKS[scoreProvider];
+    const source = createElement(creditLink ? "a" : "p", "mundial-provider-note",
+      "Datos deportivos · " + (credit || sportsProvider));
+    if (creditLink) {
+      source.href = creditLink;
       source.target = "_blank";
       source.rel = "noopener noreferrer";
     }
     content.append(source);
   }
-  if (!event.hasTeams && event.sports?.participants.length) {
+  if (!event.hasTeams && event.sports?.participants?.length) {
     const participants = event.sports.participants.map((person) =>
       person.teamName ? person.name + " (" + person.teamName + ")" : person.name).filter(Boolean);
     if (participants.length) content.append(createElement("p", "mundial-provider-note", participants.join(" · ")));
   }
   if (event.providers?.length) {
     applyEventPalette(hero, event);
-    const providers = createElement("div", "mundial-provider-badges");
-    providers.append(...event.providers.map(createProviderBadge));
-    if (event.metadataOnly) providers.append(createElement("span", "mundial-provider-note", "Solo información"));
+    const providers = createAgendaProviders(event);
+    if (event.metadataOnly && !event.archived) providers.append(createElement("span", "mundial-provider-note", "Solo información"));
     content.append(providers);
   }
   const actions = createElement("div", "bb-actions");
   if (servers.length) {
     const play = createElement("button", "mundial-primary");
     play.type = "button";
+    play.dataset.tvFocusKey = "event-play";
     play.append(createPlayIcon(), createElement("span", "", status.key === "live" ? "Ver partido" : "Ver señal"));
     play.addEventListener("click", () => playEventSignal(event, servers[0]));
     actions.append(play);
@@ -5317,6 +5414,7 @@ function openEventDetail(event, { refresh = false } = {}) {
       const label = signal.sourceName === "Servidor" ? "Señal " + (index + 1) : signal.sourceName;
       const option = createElement("button", "mundial-secondary", label);
       option.type = "button";
+      option.dataset.tvFocusKey = "event-signal:" + (signal.sourceKey || index);
       option.append(createProviderBadge(signal.type));
       option.addEventListener("click", () => playEventSignal(event, signal));
       list.append(option);
@@ -5336,21 +5434,31 @@ function openEventDetail(event, { refresh = false } = {}) {
     channels.append(list);
     dom.eventDetail.append(channels);
   }
-  if (!refresh) showHomeView("detalle");
-  else if (focus) [...dom.eventDetail.querySelectorAll("[data-tv-focus-key]")]
-    .find((button) => button.dataset.tvFocusKey === focus)?.focus({ preventScroll: true });
+  if (!dom.eventDetail.open && !dom.eventDetail.hasAttribute("open")) {
+    if (typeof dom.eventDetail.showModal === "function") dom.eventDetail.showModal();
+    else dom.eventDetail.setAttribute("open", "");
+    document.body.classList.add("has-event-detail");
+  }
+  dom.eventDetail.scrollTop = scroll;
+  const target = getEventDetailControls().find((button) => button.dataset.tvFocusKey === focus);
+  (target || (isTvMode() && actions.querySelector("button")) || title).focus({ preventScroll: true });
+}
+
+function getEventDetailControls() {
+  return Array.from(dom.eventDetail.querySelectorAll("button:not([disabled]), a[href]")).filter(isElementVisible);
 }
 
 function closeEventDetail() {
   const previous = detailReturn;
   detailReturn = null;
   detailEvent = null;
-  showHomeView(previous?.view || "agenda", { focus: false, scroll: false });
-  const replacement = previous?.element?.dataset?.tvFocusKey;
-  const target = previous?.element?.isConnected ? previous.element
+  document.body.classList.remove("has-event-detail");
+  if (dom.eventDetail.open && typeof dom.eventDetail.close === "function") dom.eventDetail.close();
+  else dom.eventDetail.removeAttribute("open");
+  const replacement = previous?.dataset?.tvFocusKey;
+  const target = previous?.isConnected ? previous
     : Array.from(dom.setupPanel.querySelectorAll("[data-tv-focus-key]"))
-      .find((element) => element.dataset.tvFocusKey === replacement && isElementVisible(element));
-  window.scrollTo(0, previous?.scroll || 0);
+      .find((element) => !dom.eventDetail.contains(element) && element.dataset.tvFocusKey === replacement && isElementVisible(element));
   (target || dom.setupPanel.querySelector(".mundial-nav [aria-current]"))?.focus({ preventScroll: true });
 }
 
@@ -5374,6 +5482,25 @@ function bindMundialNavigation() {
     if (link) showHomeView(link.dataset.homeLink);
   });
   dom.globalSearch.addEventListener("input", () => renderGlobalSearch());
+  dom.eventDetail.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeEventDetail();
+  });
+  dom.eventDetail.addEventListener("click", (event) => {
+    if (event.target !== dom.eventDetail) return;
+    const { left, right, top, bottom } = dom.eventDetail.getBoundingClientRect();
+    if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) closeEventDetail();
+  });
+  dom.eventDetail.addEventListener("keydown", (event) => {
+    if (event.key !== "Tab") return;
+    const controls = getEventDetailControls();
+    const current = document.activeElement;
+    const edge = event.shiftKey ? controls[0] : controls[controls.length - 1];
+    if (current === edge || !controls.includes(current)) {
+      event.preventDefault();
+      (event.shiftKey ? controls[controls.length - 1] : controls[0])?.focus();
+    }
+  });
   dom.clearGlobalSearch.addEventListener("click", () => {
     dom.globalSearch.value = "";
     renderGlobalSearch();

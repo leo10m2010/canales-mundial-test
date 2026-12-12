@@ -2,6 +2,7 @@ const blobs = require("./lib/persistent-cache");
 const agenda = require("./lib/sports/agenda");
 const configuration = require("./lib/sports/config");
 const service = require("./lib/sports/service");
+const history = require("./lib/sports/history");
 
 async function reserveRefresh(store, now) {
   const key = "refresh-lease";
@@ -18,15 +19,20 @@ exports.handler = async (event) => {
   if (!store) throw new Error("sports_storage_unavailable");
   if (!(await reserveRefresh(store, now))) return empty;
   const settings = configuration.loadConfig();
-  if (!settings.enabled.size && !settings.curated.length) {
-    await store.setJSON(service.SNAPSHOT_KEY, { version: 1, updatedAt: now, events: {} });
-    return empty;
-  }
   const input = await agenda.loadAgenda();
   if (!input.primaryAvailable) {
     console.warn("[sports] agenda_unavailable");
     return empty;
   }
-  await service.refreshSports({ store, events: input.events, config: settings, now, deadline: now + 24_000 });
+  const previous = await blobs.readRecord(store, history.HISTORY_KEY);
+  const recent = history.updateHistory(previous, input.events, now);
+  let snapshot;
+  if (!settings.enabled.size && !settings.curated.length) {
+    snapshot = { version: 1, updatedAt: now, events: {} };
+    await store.setJSON(service.SNAPSHOT_KEY, snapshot);
+  } else {
+    snapshot = await service.refreshSports({ store, events: recent, config: settings, now, deadline: now + 24_000 });
+  }
+  await store.setJSON(history.HISTORY_KEY, { updatedAt: now, events: history.recordFinals(recent, snapshot.events, now) });
   return empty;
 };

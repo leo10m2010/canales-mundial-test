@@ -255,7 +255,8 @@ test("unifies metadata and keeps playback inside the existing provider", async (
   await expect(page.locator("#eventDetail").getByRole("button", { name: /Ver partido|Ver señal/ })).toHaveCount(0);
 
   const switcher = page.locator("#channelSwitcher");
-  await nav.getByRole("button", { name: "Agenda" }).click();
+  await page.locator("#eventDetail").getByRole("button", { name: "Atrás" }).click();
+  await expect(metadata.getByRole("button", { name: "Antofagasta vs San Luis" })).toBeFocused();
   await match.getByRole("button", { name: "Ver partido" }).click();
   await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=partido$/);
   await page.locator("#channelsButton").click();

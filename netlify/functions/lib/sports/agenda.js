@@ -58,7 +58,9 @@ function scopedAgenda({ stream, channels, futbol, feeds }, now) {
         id: str(id), title, sport: sport.id || sport.name || event.sport, league: event.league || league.name,
         country: event.country || event.leagueCountry || league.country,
         time: startsAt(time, event.timezone || event.tz), home: str(event.homeTeam), away: str(event.awayTeam),
-        externalIds: event.sportsIds,
+        externalIds: event.sportsIds, provider: "StreamX-HD", status: event.status, duration: event.duration,
+        extraTime: event.extraTime, homeLogo: event.homeLogo, awayLogo: event.awayLogo,
+        scores: [event.homeScore ?? event.score?.home, event.awayScore ?? event.score?.away],
         channels: list(event.channelOptions),
         sources: list(event.servers).filter((server) => server?.active !== false && streamxSource(server?.url)),
       };
@@ -66,6 +68,7 @@ function scopedAgenda({ stream, channels, futbol, feeds }, now) {
   const supplementalEvents = supplemental.flatMap((entry) => list(entry.events).filter(Boolean).map((event) => ({
     id: event.id ? entry.id + ":" + str(event.id) : "", title: str(event.title), sport: event.sport, league: event.league,
     country: event.country, time: startsAt(event.startsAt), channels: list(event.channelOptions),
+    provider: entry.name || "Fútbol Libre",
     sources: list(event.channelOptions).filter((option) => currentSource(option, now)),
   })));
   return [...streamEvents, ...supplementalEvents].filter((event) =>
@@ -73,6 +76,8 @@ function scopedAgenda({ stream, channels, futbol, feeds }, now) {
     id: event.id, title: event.title, sport: leagueSports[fold(event.league)] || sportKey(event.sport),
     league: str(event.league), country: str(event.country), time: event.time, externalIds: event.externalIds,
     names: event.home && event.away ? [event.home, event.away] : parseParticipants(event.title),
+    provider: str(event.provider), status: str(event.status), duration: event.duration, extraTime: event.extraTime,
+    homeLogo: str(event.homeLogo), awayLogo: str(event.awayLogo), scores: event.scores,
   }));
 }
 

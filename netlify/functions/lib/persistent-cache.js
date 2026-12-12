@@ -3,7 +3,8 @@ const { connectLambda, getStore } = require("@netlify/blobs");
 function openStore(event, name) {
   try {
     if (event.blobs) connectLambda(event);
-    return getStore({ name, consistency: "strong" });
+    // Lambda compatibility provides the cached Blobs URL, without the strong-consistency endpoint.
+    return getStore({ name });
   } catch {
     return null;
   }

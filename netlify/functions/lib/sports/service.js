@@ -78,12 +78,16 @@ async function cachedQuery({ store, job, ttl, now, budget, config, catalog = fal
   const query = () => catalog ? adapter.getTeams(job, get)
     : job.active ? adapter.getLiveScores(job, get, provider.key) : adapter.getFixtures(job, get, provider.key);
   try {
-    let value;
-    try { value = await query(); } catch (error) {
-      if (!allowRetry || ![502, 503, 504].includes(error.status) || error.retryAfter > 0) throw error;
-      value = await query();
+    let data;
+    if (adapter.refreshMatchday && !catalog) {
+      data = await adapter.refreshMatchday(job, get, previous, now);
+    } else {
+      try { data = { value: await query() }; } catch (error) {
+        if (!allowRetry || ![502, 503, 504].includes(error.status) || error.retryAfter > 0) throw error;
+        data = { value: await query() };
+      }
     }
-    const record = { value, updatedAt: now, failures: 0 };
+    const record = { ...data, updatedAt: now, failures: 0 };
     await writeRecord(store, key, record);
     return record;
   } catch (error) {
@@ -93,7 +97,8 @@ async function cachedQuery({ store, job, ttl, now, budget, config, catalog = fal
     if (code === "request_budget" || error.message === "provider_backoff") return previous;
     const failures = (previous?.failures || 0) + 1;
     const backoff = code === "quota_reached" ? DAY - now % DAY
-      : Math.max(error.retryAfter || 0, code === "http_429" || (error.status >= 401 && error.status <= 403) || failures >= 2 ? 5 * MINUTE : MINUTE);
+      : Math.max(error.retryAfter || 0, code === "http_429" || (error.status >= 401 && error.status <= 403) ? 5 * MINUTE : MINUTE,
+        Math.min(60, 2 ** Math.min(failures - 1, 6)) * MINUTE);
     const record = { ...previous, failures, backoffUntil: now + backoff };
     console.warn("[sports] provider_query_failed", job.provider, job.scope, code);
     await writeRecord(store, key, record);
@@ -241,8 +246,9 @@ async function refreshSports({ store, events, config, now = Date.now(), deadline
   const offset = overflow.length ? (Math.floor(now / MINUTE) * 6) % overflow.length : 0;
   const batch = [...jobs.slice(0, 8), ...[...overflow.slice(offset), ...overflow.slice(0, offset)].slice(0, 6)];
   const populated = await inBatches(batch, 4, async (job) => [job.key,
-    await cachedQuery({ store, job, ttl: job.active && job.provider !== "openligadb" ? 50_000 : 9 * MINUTE,
-      now, budget, config, allowRetry: job.active })]);
+    await cachedQuery({ store, job,
+      ttl: job.provider === "openligadb" ? (job.active && job.distance <= 3 * 60 * MINUTE ? MINUTE : 6 * 60 * MINUTE)
+        : job.active ? 50_000 : 9 * MINUTE, now, budget, config, allowRetry: job.active })]);
   const pendingJobs = jobs.filter((job) => !batch.includes(job)).slice(0, 32);
   const cached = await inBatches(pendingJobs, 8, async (job) => [job.key, await readRecord(store, recordKey("fixtures", job.key))]);
   const data = new Map([...populated, ...cached]);

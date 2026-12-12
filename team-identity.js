@@ -8,6 +8,7 @@
     ["internazionale", "inter milan"], ["internazionale milano", "inter milan"],
     ["la lakers", "los angeles lakers"], ["la kings", "los angeles kings"],
     ["sj sharks", "san jose sharks"], ["lask linz", "lask"],
+    ["west brom", "west bromwich albion"], ["ad ceuta", "ceuta"], ["augsburgo", "augsburg"],
   ]);
   const women = /\b(?:femenin[oa]s?|femenil|women(?: s)?|ladies|damen|frauen|feminino|feminina|fem|liga f|w|wta|wnba)\b/g;
   const age = /\b(?:under|sub|u)\s*(\d{2})\b/g;

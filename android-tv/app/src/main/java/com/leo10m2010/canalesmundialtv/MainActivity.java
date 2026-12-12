@@ -663,7 +663,8 @@ public class MainActivity extends Activity {
         }
         String script = "(function(){" +
                 "var p=document.getElementById('player');" +
-                "var open=p&&!p.hidden;" +
+                "var detail=document.getElementById('eventDetail');" +
+                "var open=(p&&!p.hidden)||(detail&&detail.hasAttribute('open'));" +
                 "if(open){document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true}));}" +
                 "return open;})()";
         webView.evaluateJavascript(script, value -> {
