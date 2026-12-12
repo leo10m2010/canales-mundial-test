@@ -259,17 +259,17 @@ test("unifies metadata and keeps playback inside the existing provider", async (
   await expect(metadata.getByRole("button", { name: "Antofagasta vs San Luis" })).toBeFocused();
   await match.getByRole("button", { name: "Ver partido" }).click();
   await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=partido$/);
-  await page.locator("#channelsButton").click();
+  await page.keyboard.press("c");
   await expect(switcher.getByText("Señales del partido", { exact: true })).toBeVisible();
   await expect(switcher.getByText("Señal 1 de 2 · Ventana 1")).toBeVisible();
   const matchSignals = switcher.locator(".is-event");
   await expect(matchSignals.getByRole("button")).toHaveCount(2);
   await matchSignals.getByRole("button", { name: /Señal alternativa/ }).click();
   await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=partido-alterno$/);
-  await page.locator("#channelsButton").click();
+  await page.keyboard.press("c");
   await expect(switcher.getByText("Señal 2 de 2 · Ventana 1")).toBeVisible();
-  await page.locator("#closeButton").click();
-  await page.locator("#closeButton").click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
 
   await nav.getByRole("button", { name: "Canales" }).click();
   const catalog = page.locator("#presetGroups");
@@ -289,7 +289,7 @@ test("unifies metadata and keeps playback inside the existing provider", async (
   await expect(catalog.getByRole("button", { name: /Canal local/ })).toHaveCount(0);
   await sharedChannel.click();
   await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=dsports-1/);
-  await page.getByRole("button", { name: "Canales", exact: true }).click();
+  await page.keyboard.press("c");
   const alternate = switcher.locator(".is-event").getByRole("button", { name: /DSports\+ móvil/ });
   await expect(alternate.locator(".mundial-provider-badge")).toHaveText("StreamX-HD");
   await expect(switcher.locator(".mundial-provider-badge.is-futbol-libre")).toHaveCount(0);
@@ -342,10 +342,7 @@ test("switches between approved providers for the same channel and match", async
   const frame = page.locator("#playerStage iframe");
   const switcher = page.locator("#channelSwitcher");
   const currentPlaylist = switcher.locator(".is-event");
-  const openSwitcher = async () => {
-    if (testInfo.project.name === "tv") await page.mouse.move(4, 4);
-    await page.locator("#channelsButton").click();
-  };
+  const openSwitcher = () => page.keyboard.press("c");
 
   await nav.getByRole("button", { name: "Canales" }).click();
   const channels = page.locator("#presetGroups .mundial-channel");
@@ -371,8 +368,7 @@ test("switches between approved providers for the same channel and match", async
   await openSwitcher();
   await currentPlaylist.getByRole("button", { name: /StreamX-HD/ }).click();
   await expect(frame).toHaveAttribute("src", /stream=espn$/);
-  if (testInfo.project.name === "tv") await page.mouse.move(5, 5);
-  await page.locator("#closeButton").click();
+  await page.keyboard.press("Escape");
 
   await nav.getByRole("button", { name: "Agenda" }).click();
   const cards = page.locator("#agendaGrid .event-card");

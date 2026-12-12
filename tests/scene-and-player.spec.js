@@ -69,6 +69,7 @@ test("archived results open a compact dialog and restore the originating row", a
   await expect(panel.locator(".mundial-detail-score")).toHaveText("1 – 0");
   await expect(panel.getByText("StreamX-HD", { exact: true })).toBeVisible();
   expect((await panel.boundingBox()).height).toBeLessThan(page.viewportSize().height * 0.88);
+  await page.evaluate(() => renderAgenda());
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
   await expect(match).toBeFocused();
@@ -116,6 +117,7 @@ test("player controls hide after inactivity and wake on pointer or remote input"
     const viewport = page.viewportSize();
     if (testInfo.project.name === "mobile") await page.touchscreen.tap(100, viewport.height - 8);
     else await page.mouse.move(100, viewport.height - 8);
+    await expect(page.locator("#channelsButton")).toHaveAttribute("aria-expanded", "false");
     await page.getByRole("button", { name: "Pantalla completa", exact: true }).click();
     await expect(page.locator("#player")).toHaveClass(/is-fullscreen/);
   }

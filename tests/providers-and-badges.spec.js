@@ -184,7 +184,7 @@ test("loads a configured provider into the existing catalog and selector", async
   await expect(cards).toHaveCount(1);
   await expect(cards.locator(".mundial-provider-badge")).toHaveText(["StreamX-HD", "Proveedor local"]);
   await cards.click();
-  await page.locator("#channelsButton").click();
+  await page.keyboard.press("c");
   const options = page.locator("#channelSwitcher .is-event");
   await options.getByRole("button", { name: /Proveedor local/ }).click();
   await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", embedUrl);

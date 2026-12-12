@@ -2382,7 +2382,7 @@ function renderAgenda() {
     }
     groups.get(key).append(createAgendaRow(event));
   }
-  restoreTvHomeFocus(activeFocusKey);
+  restoreHomeFocus(activeFocusKey);
 }
 
 function setAgendaStatus(message, isError, isProminent) {
@@ -2700,16 +2700,11 @@ function formatAgendaDate(event) {
   }).format(date)} · Hora Peru`;
 }
 
-function restoreTvHomeFocus(activeFocusKey) {
-  if (!activeFocusKey || !isTvMode() || !dom.player.hidden) {
-    return;
-  }
-
-  window.setTimeout(() => {
-    const target = Array.from(document.querySelectorAll("[data-tv-focus-key]"))
-      .find((element) => element.dataset.tvFocusKey === activeFocusKey);
-    target?.focus({ preventScroll: true });
-  }, 0);
+function restoreHomeFocus(activeFocusKey) {
+  if (!activeFocusKey || detailEvent || !dom.player.hidden) return;
+  const target = Array.from(dom.setupPanel.querySelectorAll("[data-tv-focus-key]"))
+    .find((element) => element.dataset.tvFocusKey === activeFocusKey && isElementVisible(element));
+  target?.focus({ preventScroll: true });
 }
 
 function getAgendaScorePair(event) {
@@ -5456,7 +5451,7 @@ function closeEventDetail() {
   if (dom.eventDetail.open && typeof dom.eventDetail.close === "function") dom.eventDetail.close();
   else dom.eventDetail.removeAttribute("open");
   const replacement = previous?.dataset?.tvFocusKey;
-  const target = previous?.isConnected ? previous
+  const target = previous?.isConnected && isElementVisible(previous) ? previous
     : Array.from(dom.setupPanel.querySelectorAll("[data-tv-focus-key]"))
       .find((element) => !dom.eventDetail.contains(element) && element.dataset.tvFocusKey === replacement && isElementVisible(element));
   (target || dom.setupPanel.querySelector(".mundial-nav [aria-current]"))?.focus({ preventScroll: true });
@@ -5584,8 +5579,15 @@ function bindEvents() {
     }, 160);
   });
   dom.player.addEventListener("pointermove", revealControls);
-  dom.player.addEventListener("pointerdown", revealControls);
-  dom.player.addEventListener("touchstart", revealControls, { passive: true });
+  dom.player.addEventListener("pointerdown", (event) => {
+    if (event.pointerType === "touch" && event.target.closest(".mundial-controls-edge")) return;
+    revealControls();
+  });
+  dom.player.addEventListener("touchstart", (event) => {
+    // The first tap on the edge only reveals the controls underneath it.
+    if (event.target.closest(".mundial-controls-edge")) event.preventDefault();
+    revealControls();
+  }, { passive: false });
   dom.tvOverlay.addEventListener("click", () => {
     toggleChannelSwitcher(true, { focus: true, paneId: activePaneId });
     revealControls();
