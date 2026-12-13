@@ -3,6 +3,7 @@ const { fold, identity } = require("../../../team-identity");
 const { parseParticipants } = require("../../../agenda-scope");
 const { publicHttps, describeMedia, validatePublication, filterAvailableMedia } = require("./provider-media");
 const { fetchJson, readResource, stableId } = require("./provider-resource");
+const { getPublicHttps } = require("./public-fetch");
 const { policy, combineDomains } = require("./provider-domains");
 const { openStore } = require("./persistent-cache");
 
@@ -13,6 +14,7 @@ const definition = {
 const DAY = 86_400_000;
 const MAX_PAGES = 4;
 const text = (value) => typeof value === "string" || Number.isSafeInteger(value) ? String(value).trim().slice(0, 240) : "";
+const getMetadata = (url) => fetchJson(url, getPublicHttps, 6500);
 
 function parseInstant(value) {
   const raw = text(value).replace(" ", "T");
@@ -72,7 +74,7 @@ function normalizeMatch(row, sources, now) {
     homeLogo: artwork(row.logo_team1), awayLogo: artwork(row.logo_team2), channelOptions };
 }
 
-async function loadMatches(sources, now, get = fetchJson) {
+async function loadMatches(sources, now, get = getMetadata) {
   const rows = new Map();
   const signatures = new Set();
   const errors = [];
@@ -142,7 +144,7 @@ async function loadVivoGol(request) {
   const [agenda, categories] = await Promise.all([
     readResource("vivogol/v1/events", 60_000, 20 * 60_000, store, (sources) => loadMatches(sources, now)),
     readResource("vivogol/v1/categories", DAY, 7 * DAY, store, async () => {
-      const data = await fetchJson(definition.categories);
+      const data = await getMetadata(definition.categories);
       const list = Array.isArray(data) ? data : data?.data;
       if (!Array.isArray(list)) throw new Error("invalid_categories");
       return { items: list.slice(0, 100).map((entry) => ({
@@ -167,7 +169,12 @@ async function loadVivoGol(request) {
     ...definition, state, events, channels: [], authorizedHosts: [...authorized],
     eventsUpdatedAt: agenda.updatedAt || null, checkedAt: agenda.checkedAt, lastMatchAt: agenda.lastMatchAt,
     diagnostics: { events: state, channels: "not_applicable", api: agenda.error ? "unavailable" : "current",
-      errors: [agenda.error, categories.error, ...(agenda.pagination || [])].filter(Boolean) },
+      errors: [agenda.error, categories.error, ...(agenda.pagination || [])].filter(Boolean),
+      metadata: {
+        agenda: { checkedAt: agenda.checkedAt, error: agenda.error },
+        categories: { checkedAt: categories.checkedAt, error: categories.error },
+      },
+    },
     stats: { received: agenda.received || 0, unique: events.length, duplicates: agenda.duplicates || 0, activeChannels: 0,
       expired: (agenda.expired || 0) + agenda.items.length - events.length, categories: categories.items.length },
     sources: { domains, pendingHosts: domains.filter(({ status }) => status === "pending").map(({ host }) => host),

@@ -26,7 +26,9 @@ async function loadMetadata(cache, refresh, store, kind) {
       if (saved?.checkedAt && checkedAt - saved.checkedAt < ttl) return saved;
       try {
         const value = await cache.load(inventory);
-        const unavailable = kind === "events" ? await filterAvailableMedia(value, []) : await filterAvailableMedia([], value);
+        const unavailable = kind === "events"
+          ? await filterAvailableMedia(value, [], { reportReasons: true })
+          : await filterAvailableMedia([], value, { reportReasons: true });
         const domains = await saveDomains(store, "futbol-libre", kind, inventory.hosts, checkedAt);
         const sources = { identified: inventory.identified, pendingHosts: [...inventory.pending], unavailable, domains };
         const snapshot = { value, loadedAt: Date.now(), checkedAt, fresh: true, sources };

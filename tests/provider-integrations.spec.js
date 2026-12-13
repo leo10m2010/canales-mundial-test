@@ -1,8 +1,12 @@
 const { test, expect } = require("@playwright/test");
+const https = require("node:https");
+const { EventEmitter } = require("node:events");
+const { Readable } = require("node:stream");
 const { normalizeAgenda, normalizeCatalog, classifySport, attachChannelNames } = require("../netlify/functions/lib/la18");
 const { normalizeMatch, loadMatches } = require("../netlify/functions/lib/vivogol");
 const { inventory, storedDomains, combineDomains } = require("../netlify/functions/lib/provider-domains");
-const { isPublicAddress } = require("../netlify/functions/lib/public-fetch");
+const { getPublicHttps, isPublicAddress } = require("../netlify/functions/lib/public-fetch");
+const { filterAvailableMedia } = require("../netlify/functions/lib/provider-media");
 const { getAllowedStreamxOrigin } = require("../netlify/functions/lib/streamx-domain");
 const { channelIdentity } = require("../agenda-scope");
 
@@ -79,6 +83,57 @@ test("VivoGol checks pagination and drops expired games even when the feed label
   expect(result).toMatchObject({ received: 2, expired: 1, lastMatchAt: kickoff, pagination: ["repeated_page"] });
   expect(result.items.map(({ id }) => id)).toEqual(["12"]);
   expect(sources.hosts.get("new.example.org")).toBe(2);
+});
+
+test("VivoGol metadata uses a fresh verified TLS connection and reports upstream status without following redirects", async () => {
+  const originalGet = https.get;
+  const { fetchJson } = require("../netlify/functions/lib/provider-resource");
+  const endpoint = "https://ws.kora-api.space/api/matches";
+  const calls = [];
+  let statusCode = 200;
+  https.get = (url, options, receive) => {
+    calls.push([url.href, options.agent, typeof options.lookup, options.headers["accept-encoding"]]);
+    const response = Object.assign(Readable.from([Buffer.from('{"total":20}')]), {
+      statusCode, headers: { "content-type": "application/json", location: "https://example.org/alternate" },
+    });
+    queueMicrotask(() => receive(response));
+    return new EventEmitter();
+  };
+  try {
+    await expect(fetchJson(endpoint, getPublicHttps)).resolves.toEqual({ total: 20 });
+    statusCode = 302;
+    await expect(fetchJson(endpoint, getPublicHttps)).rejects.toThrow("http_302");
+    expect(() => getPublicHttps("https://127.0.0.1/private")).toThrow("invalid_destination");
+    expect(calls).toEqual([[endpoint, false, "function", "identity"], [endpoint, false, "function", "identity"]]);
+  } finally {
+    https.get = originalGet;
+  }
+});
+
+test("denied media stays announced with its reason and is never retried as playback", async () => {
+  const originalFetch = global.fetch;
+  const requests = [];
+  global.fetch = async (url, options) => {
+    requests.push([url, options.method]);
+    if (url.endsWith("/blocked")) return new Response(null, { status: 403 });
+    return new Response(null, { headers: { "content-type": "text/html", "x-frame-options": "DENY" } });
+  };
+  const blocked = "https://media-diagnostics.example.org/blocked";
+  const deniedFrame = "https://media-diagnostics.example.org/frame";
+  const event = { channelOptions: [
+    { id: "1", name: "Anunciada", embed: { type: "embed", decodedUrl: blocked } },
+    { id: "2", name: "Alternativa", embed: { type: "embed", decodedUrl: deniedFrame } },
+  ] };
+  try {
+    await expect(filterAvailableMedia([event], [], { reportReasons: true })).resolves.toBe(2);
+    expect(event.channelOptions).toEqual([
+      { id: "1", name: "Anunciada", playbackUnavailable: "http_403" },
+      { id: "2", name: "Alternativa", playbackUnavailable: "iframe_denied" },
+    ]);
+    expect(requests).toEqual([[blocked, "HEAD"], [deniedFrame, "HEAD"]]);
+  } finally {
+    global.fetch = originalFetch;
+  }
 });
 
 test("LA18 keeps its last valid agenda when that resource alone fails", async () => {

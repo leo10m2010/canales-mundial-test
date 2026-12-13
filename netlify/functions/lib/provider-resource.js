@@ -10,8 +10,8 @@ function stableId(...values) {
   return createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0, 24);
 }
 
-async function fetchJson(url) {
-  const response = await fetchPublic(url, { signal: AbortSignal.timeout(3800), headers: { accept: "application/json" } });
+async function fetchJson(url, fetcher = fetchPublic, timeout = 3800) {
+  const response = await fetcher(url, { signal: AbortSignal.timeout(timeout), headers: { accept: "application/json" } });
   if (!response.ok || !/^application\/json\b/i.test(response.headers.get("content-type") || "")) {
     await response.body?.cancel();
     throw new Error(response.ok ? "invalid_content_type" : "http_" + response.status);
@@ -29,12 +29,17 @@ function recentlyChecked(record, now, ttl) {
 }
 
 function errorCode(error) {
-  if (/^(?:http_\d{3}|invalid_[a-z_]+)$/.test(error.message)) return error.message;
-  if (error.name === "TimeoutError" || error.cause?.code === "UND_ERR_CONNECT_TIMEOUT") return "connection_timeout";
+  if (/^(?:http_\d{3}|invalid_[a-z_]+|response_too_large)$/.test(error.message)) return error.message;
   if (error instanceof SyntaxError) return "invalid_json";
-  const code = error.cause?.code;
-  if (code === "NON_PUBLIC_DESTINATION") return "destination_rejected";
-  if (["ENOTFOUND", "EAI_AGAIN"].includes(code)) return "dns_error";
+  const details = [error, error.cause, ...(error.errors || []), ...(error.cause?.errors || [])].filter(Boolean);
+  const codes = details.map(({ code }) => code || "");
+  if (codes.includes("NON_PUBLIC_DESTINATION")) return "destination_rejected";
+  if (codes.some((code) => ["ENOTFOUND", "EAI_AGAIN"].includes(code))) return "dns_error";
+  if (details.some(({ name }) => name === "TimeoutError")
+    || codes.some((code) => ["UND_ERR_CONNECT_TIMEOUT", "ETIMEDOUT"].includes(code))) return "connection_timeout";
+  if (codes.some((code) => /^(?:ERR_TLS_|ERR_SSL_|CERT_|UNABLE_TO_VERIFY_|DEPTH_ZERO_SELF_SIGNED_CERT)/.test(code))) return "tls_error";
+  if (codes.some((code) => ["ECONNRESET", "UND_ERR_SOCKET", "EPIPE"].includes(code))) return "connection_closed";
+  if (codes.some((code) => ["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH"].includes(code))) return "connection_unreachable";
   return "request_failed";
 }
 

@@ -47,22 +47,23 @@ async function checkAvailability(source) {
         response = await fetchPublic(key, options);
         if (response.body) await response.body.cancel();
       }
-      if (!response.ok) return false;
+      if (!response.ok) return "http_" + response.status;
       const mime = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
       if (source.type === "hls") {
+        if (!["application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl"].includes(mime)) return "invalid_media_type";
         const cors = response.headers.get("access-control-allow-origin");
-        return ["application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl"].includes(mime)
-          && (cors === "*" || cors === site);
+        return cors === "*" || cors === site ? "" : "cors_denied";
       }
+      if (!["text/html", "application/xhtml+xml"].includes(mime)) return "invalid_media_type";
       const csp = response.headers.get("content-security-policy") || "";
       const framePolicies = Array.from(csp.matchAll(/(?:^|[;,])\s*frame-ancestors\s+([^;,]+)/gi), (match) => match[1].trim().split(/\s+/));
       const sameOrigin = new URL(key).origin === site;
       const xfo = (response.headers.get("x-frame-options") || "").trim().toLowerCase();
-      return ["text/html", "application/xhtml+xml"].includes(mime)
-        && (!xfo || (xfo === "sameorigin" && sameOrigin))
+      const frameAllowed = (!xfo || (xfo === "sameorigin" && sameOrigin))
         && framePolicies.every((policy) => policy.includes(site) || policy.includes("*") || (sameOrigin && policy.includes("'self'")));
+      return frameAllowed ? "" : "iframe_denied";
     } catch {
-      return false;
+      return "media_request_failed";
     }
   })();
   checked.set(key, { until: Date.now() + 120_000, promise });
@@ -70,25 +71,30 @@ async function checkAvailability(source) {
   return promise;
 }
 
-async function filterAvailableMedia(events, channels) {
+async function filterAvailableMedia(events, channels, { reportReasons = false } = {}) {
   const options = [...events.flatMap((event) => event.channelOptions), ...channels];
   const candidates = new Map(options.filter((option) => option.embed).map((option) => [option.embed.decodedUrl, option.embed]));
-  const approved = new Set();
+  const results = new Map();
   const recent = [...candidates].filter(([url]) => checked.get(url)?.until > Date.now());
   await Promise.all(recent.map(async ([url]) => {
-    if (await checked.get(url)?.promise) approved.add(url);
+    const result = checked.get(url)?.promise;
+    if (result) results.set(url, await result);
   }));
   const entries = [...candidates].filter(([url]) => !(checked.get(url)?.until > Date.now()))
     .sort(([first], [second]) => (checked.get(first)?.until || 0) - (checked.get(second)?.until || 0)).slice(0, 24);
   for (let index = 0; index < entries.length; index += 12) {
     await Promise.all(entries.slice(index, index + 12).map(async ([url, source]) => {
-      if (await checkAvailability(source)) approved.add(url);
+      results.set(url, await checkAvailability(source));
     }));
   }
   for (const option of options) {
-    if (option.embed && !approved.has(option.embed.decodedUrl)) delete option.embed;
+    if (!option.embed) continue;
+    const reason = results.get(option.embed.decodedUrl) ?? "not_checked";
+    if (!reason) continue;
+    if (reportReasons) option.playbackUnavailable = reason;
+    delete option.embed;
   }
-  return candidates.size - approved.size;
+  return candidates.size - [...results.values()].filter((reason) => reason === "").length;
 }
 
 module.exports = { publicHttps, describeMedia, validatePublication, filterAvailableMedia };
