@@ -195,9 +195,9 @@
       <div class="channel-toast" id="channelToast" role="status" aria-live="polite" aria-atomic="true"></div>
       <div class="mundial-controls-edge" aria-hidden="true"></div>
       <div class="toolbar mundial-toolbar" role="group" aria-label="Controles del reproductor">
-        <button class="icon-button" type="button" id="channelsButton" aria-label="Canales" aria-expanded="false" aria-controls="channelSwitcher" title="Canales (C)">
+        <button class="icon-button player-channels-action" type="button" id="channelsButton" aria-label="Canales" aria-expanded="false" aria-controls="channelSwitcher" title="Canales (C)">
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+            <rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8m-4-4v4" />
           </svg>
           <span class="mundial-control-label">Canales</span>
         </button>
@@ -223,7 +223,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16M8 5v4m8 1v4m-5 1v4" /></svg>
           <span class="mundial-control-label">Opciones</span>
         </button>
-        <div id="playerOptions" class="mundial-player-options" hidden>
+        <div id="playerOptions" class="mundial-player-options" role="group" aria-label="Opciones del reproductor" hidden>
           <button class="icon-button" type="button" id="modeToggleButton" aria-label="Modo TV" title="Modo TV (T)">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <rect x="2" y="7" width="20" height="15" rx="2" /><polyline points="17 2 12 7 7 2" />

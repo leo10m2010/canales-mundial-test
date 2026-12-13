@@ -825,6 +825,7 @@ function loadFutbolLibreMetadata(options = {}) {
       if (JSON.stringify(events) !== JSON.stringify(futbolLibreEvents)) {
         futbolLibreEvents = events;
         renderAgenda();
+        refreshOpenMatchViews();
       }
     }
 
@@ -1094,11 +1095,15 @@ async function loadStreamxChannels(options = {}) {
     });
     if (![data, data?.channels, data?.canales].some(Array.isArray)) throw new Error("invalid_streamx_channels");
     streamxChannelsOrigin = getStreamxOrigin(data?.streamxOrigin) || streamxChannelsOrigin;
-    streamxChannelItems = normalizeStreamxChannels(data);
+    const nextChannels = normalizeStreamxChannels(data);
+    const catalogChanged = nextChannels.length !== streamxChannelItems.length || nextChannels.some((item, index) =>
+      item.name !== streamxChannelItems[index].name || item.sourceUrl !== streamxChannelItems[index].sourceUrl);
+    streamxChannelItems = nextChannels;
     providerStatus[STREAMX_PROVIDER].channels = data?.diagnostics?.channels ?? "current";
     if (providerStatus[STREAMX_PROVIDER].channels === "current") lastChannelsLoadedAt = Date.now();
     renderChannels();
     renderAgenda();
+    if (catalogChanged) refreshOpenMatchViews();
   } catch (error) {
     providerStatus[STREAMX_PROVIDER].channels = streamxChannelItems.length ? "stale" : "unavailable";
     channelsError = streamxChannelItems.length
@@ -2485,18 +2490,42 @@ function createAgendaEventLink(event, withTeams, scorePair = []) {
 
 function createAgendaWatch(event, featured = false) {
   const servers = event.serverItems || getEventServerItems(event);
-  const label = servers.length ? (featured ? "Ver partido" : "Ver transmisión")
+  const station = getPregameChannels(event).values().next().value;
+  const label = station ? "Ver canal " + station.name : servers.length ? (featured ? "Ver partido" : "Ver transmisión")
     : event.archived ? "Solo resultado" : event.metadataOnly ? "Solo información" : "No disponible";
   const button = createElement("button", featured ? "mundial-primary agenda-feature-play" : "agenda-row-watch");
   button.type = "button";
-  button.disabled = !servers.length;
+  button.disabled = !station && !servers.length;
   button.dataset.tvFocusKey = "watch:" + event.id;
   button.setAttribute("aria-label", label);
   button.title = label;
-  button.append(servers.length ? createPlayIcon() : svgIcon("M12 11v6m0-10v1", "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z"));
+  button.append(button.disabled ? svgIcon("M12 11v6m0-10v1", "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z") : createPlayIcon());
   if (featured) button.append(createElement("span", "", label));
-  if (servers.length) button.addEventListener("click", () => playEventSignal(event, servers[0]));
+  if (!button.disabled) button.addEventListener("click", () => {
+    if (station && openAnnouncedChannel(getChannelIdentity(station.name))) return;
+    if (servers.length) playEventSignal(event, servers[0]);
+  });
   return button;
+}
+
+function getPregameChannels(event) {
+  const channels = new Map();
+  const start = event.sportsDate || event.parsedDate;
+  if (event.statusInfo?.key !== "upcoming" || !start || start.getTime() <= Date.now() || !event.channelOptions?.length) return channels;
+  const announced = new Set(event.channelOptions.map(({ name }) => getChannelIdentity(name)).filter(Boolean));
+  for (const item of getPlayableItems()) {
+    const key = getChannelIdentity(item.name);
+    if (announced.has(key) && !channels.has(key)) channels.set(key, item);
+  }
+  return channels;
+}
+
+function openAnnouncedChannel(key) {
+  const station = getPlayableItems().find((item) => getChannelIdentity(item.name) === key);
+  if (!station) return false;
+  if (detailEvent) closeEventDetail();
+  openLiveChannel(station);
+  return true;
 }
 
 function createAgendaProviders(event) {
@@ -2523,6 +2552,19 @@ function createAgendaRow(event) {
   const eventLink = createAgendaEventLink(event, true, [homeScore, awayScore]);
   const labels = createElement("div", "agenda-entry-labels");
   labels.append(eventLink, createAgendaProviders(event));
+  const announced = new Map();
+  for (const option of event.channelOptions || []) {
+    const key = getChannelIdentity(option.name);
+    if (key && !announced.has(key)) announced.set(key, key === "l1 max" ? "L1 Max" : option.name);
+  }
+  if (announced.size && status.key !== "finished") {
+    const names = [...announced.values()];
+    const summary = createElement("span", "agenda-announced-channel");
+    summary.title = names.join(", ");
+    summary.append(createElement("span", "", names.length === 1 ? "Canal anunciado" : "Canales anunciados"),
+      createElement("strong", "", names[0] + (names.length > 1 ? " +" + (names.length - 1) : "")));
+    labels.append(summary);
+  }
   const outcome = createElement("div", "agenda-entry-outcome");
   const sets = getAgendaSets(event);
   if (hasScore && !event.hasTeams) outcome.append(createElement("strong", "event-scoreline", homeScore + " — " + awayScore));
@@ -5622,6 +5664,8 @@ function openEventDetail(event, { refresh = false, trigger = document.activeElem
   detailEvent = event;
   const status = event.statusInfo || getAgendaStatus(event);
   const servers = event.serverItems || getEventServerItems(event);
+  const catalog = getPregameChannels(event);
+  const station = catalog.values().next().value;
 
   const back = createElement("button", "mundial-secondary mundial-detail-back");
   back.type = "button";
@@ -5688,12 +5732,16 @@ function openEventDetail(event, { refresh = false, trigger = document.activeElem
     content.append(providers);
   }
   const actions = createElement("div", "bb-actions");
-  if (servers.length) {
+  if (servers.length || station) {
     const play = createElement("button", "mundial-primary");
     play.type = "button";
     play.dataset.tvFocusKey = "event-play";
-    play.append(createPlayIcon(), createElement("span", "", status.key === "live" ? "Ver partido" : "Ver señal"));
-    play.addEventListener("click", () => playEventSignal(event, servers[0]));
+    play.append(createPlayIcon(), createElement("span", "",
+      station ? "Abrir " + station.name : status.key === "live" ? "Ver partido" : "Ver señal"));
+    play.addEventListener("click", () => {
+      if (station && openAnnouncedChannel(getChannelIdentity(station.name))) return;
+      if (servers.length) playEventSignal(event, servers[0]);
+    });
     actions.append(play);
   }
   actions.append(createSaveButton(event));
@@ -5721,11 +5769,26 @@ function openEventDetail(event, { refresh = false, trigger = document.activeElem
     const channels = createElement("section", "mundial-signals");
     channels.append(createElement("h3", "", "Canales anunciados por " + provider));
     const list = createElement("ul", "mundial-announced-channels");
-    const announcements = new Set(event.channelOptions.filter((option) => option.provider === provider)
-      .map(({ name, language }) => [name, language].filter(Boolean).join(" · ")));
-    announcements.forEach((label) => {
-      list.append(createElement("li", "", label));
-    });
+    const shown = new Set();
+    for (const { name, language } of event.channelOptions.filter((option) => option.provider === provider)) {
+      const label = [name, language].filter(Boolean).join(" · ");
+      if (shown.has(label)) continue;
+      shown.add(label);
+      const row = createElement("li");
+      row.append(createElement("span", "", label));
+      const key = getChannelIdentity(name);
+      const available = catalog.get(key);
+      if (available) {
+        catalog.delete(key);
+        const watch = createElement("button", "mundial-secondary", "Ver canal");
+        watch.type = "button";
+        watch.setAttribute("aria-label", "Ver canal " + available.name);
+        watch.dataset.tvFocusKey = "event-channel:" + key;
+        watch.addEventListener("click", () => openAnnouncedChannel(key));
+        row.append(watch);
+      }
+      list.append(row);
+    }
     channels.append(list);
     sections.push(channels);
   }

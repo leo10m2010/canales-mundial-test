@@ -182,6 +182,52 @@ test("validates and decodes Fútbol Libre embeds during agenda refresh", async (
   }
 });
 
+test("plays the announced L1 Max channel before the classic and prefers the event signal at kickoff", async ({ page }, testInfo) => {
+  const kickoff = new Date("2026-12-13T22:00:00Z");
+  const streamx = "https://streamxhd1.com";
+  let kickoffReached = false;
+  await page.clock.setFixedTime(new Date(kickoff.getTime() - 60 * 60_000));
+  await page.route("**/live1.php?stream=**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Canal de prueba</title>" }));
+  await page.route("**/.netlify/functions/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/streamx-events")) return route.fulfill({ json: {
+      streamxOrigin: streamx,
+      sports: [{ name: "Fútbol", leagues: [{ name: "Liga 1", events: [
+        { id: "clasico-peru", title: "Alianza Lima vs Universitario", time: kickoff.toISOString(), status: kickoffReached ? "live" : "upcoming",
+          servers: kickoffReached ? [{ name: "L1 Max", url: streamx + "/live1.php?stream=clasico-prueba" }] : [] },
+      ] }] }],
+    } });
+    if (path.endsWith("/streamx-channels")) return route.fulfill({ json: {
+      streamxOrigin: streamx, channels: [{ id: "l1max-prueba", name: "L1 Max", category: "Deportes" }],
+    } });
+    if (path.endsWith("/futbol-libre")) return route.fulfill({ json: { events: [
+      { id: "46084", title: "Alianza Lima vs Universitario", league: "Liga 1", sport: "futbol", startsAt: kickoff.toISOString(),
+        channelOptions: [{ name: "Liga1max" }, { name: "Liga1max OP2" }] },
+    ], channels: [] } });
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(`/?mode=${testInfo.project.name === "tv" ? "tv" : "pc"}`);
+  await page.getByRole("navigation", { name: "Navegación principal" }).getByRole("button", { name: "Agenda" }).click();
+  const match = page.locator("#agendaGrid .event-card").filter({ hasText: "Alianza Lima vs Universitario" });
+  await expect(match).toHaveCount(1);
+  await expect(match.locator(".agenda-announced-channel")).toHaveText(/Canal anunciado.*L1 Max/);
+  await expect(match.getByRole("button", { name: "Ver canal L1 Max" })).toBeEnabled();
+  await match.getByRole("button", { name: "Alianza Lima vs Universitario" }).click();
+  const detail = page.locator("#eventDetail");
+  await expect(detail.getByText("Liga1max OP2")).toBeVisible();
+  await detail.getByRole("button", { name: "Ver canal L1 Max" }).click();
+  await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=l1max-prueba$/);
+  await expect(page.locator("#primaryPaneMatch")).toHaveAttribute("aria-hidden", "true");
+  await page.getByRole("button", { name: "Atrás", exact: true }).click();
+  kickoffReached = true;
+  await page.clock.setFixedTime(new Date(kickoff.getTime() + 60_000));
+  await page.evaluate(() => loadStreamxSchedule({ forceRefresh: true }));
+  const liveMatch = page.locator("#agendaGrid .event-card").filter({ hasText: "Alianza Lima vs Universitario" });
+  await liveMatch.getByRole("button", { name: "Ver partido" }).click();
+  await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=clasico-prueba$/);
+});
+
 test("unifies metadata and keeps playback inside the existing provider", async ({ page }, testInfo) => {
   const date = new Date("2026-12-09T20:00:00Z");
   const origins = [];
