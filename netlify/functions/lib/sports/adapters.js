@@ -1,6 +1,7 @@
 const { fixture, score } = require("./model");
 const { list, str } = require("./agenda");
 const { sportApiLeague } = require("./config");
+const { normalizeFootballStats, normalizeHeadToHead, normalizeFootballForm } = require("./analysis");
 
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports/";
 const NHL = "https://api-web.nhle.com/v1/score/";
@@ -174,9 +175,8 @@ function sportApiFixtures(data, job) {
   });
   return rows.flatMap((game) => {
     const league = sportApiLeague(game?.league_name, game?.league_geo || game?.league_zone, true);
-    if (!league) return [];
-    const time = str(game.kickoff_utc);
-    if (!time.endsWith("Z")) return [];
+    const time = str(game?.kickoff_utc);
+    if (!time.endsWith("Z") || !str(game.league_name) || !str(game.home_team) || !str(game.away_team)) return [];
     const minute = str(game.minute).toUpperCase();
     const status = str(game.status).toUpperCase();
     const phase = status === "PENS" ? "finished"
@@ -184,7 +184,8 @@ function sportApiFixtures(data, job) {
     const liveMinute = minute.match(/^(\d{1,3}(?:\s*\+\s*\d{1,2})?)[′']?$/);
     const hasScore = ["live", "halftime", "finished"].includes(phase);
     return [{
-      id: game.id, time, ...league, status: phase,
+      id: game.id, time, ...(league || { league: game.league_name, country: game.league_zone, scope: "analysis-only" }),
+      leagueId: game.league_id, status: phase,
       clock: phase === "live" && liveMinute ? liveMinute[1].replace(/\s/g, "") + "′" : "",
       participants: ["home", "away"].map((side) => ({
         id: game[side + "_id"], name: game[side + "_team"], aliases: [game[side + "_short"]],
@@ -347,6 +348,17 @@ const adapters = {
     if (job.scope) query.set("l", job.scope);
     return [SPORTSDB + encodeURIComponent(key) + "/eventsday.php?" + query];
   }, dbFixtures),
+};
+
+adapters.sportapi.getMatchAnalysis = async function (job, get, key) {
+  const headers = { "X-Api-Key": key };
+  if (job.type === "stats") {
+    return normalizeFootballStats(await get(SPORTAPI + "fixtures/" + job.fixtureId + "/stats", headers), job.fixtureId);
+  }
+  if (job.type === "form") {
+    return normalizeFootballForm(await get(SPORTAPI + "standings/" + job.leagueId, headers), job.leagueId);
+  }
+  return normalizeHeadToHead(await get(SPORTAPI + "fixtures/h2h/" + job.teamIds.join("/"), headers), job.teamIds);
 };
 
 adapters.bigballs.getLiveScores = async function (job, get, key) {

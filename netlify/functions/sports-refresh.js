@@ -22,6 +22,10 @@ exports.handler = async (event) => {
   const input = await agenda.loadAgenda();
   if (!input.primaryAvailable) {
     console.warn("[sports] agenda_unavailable");
+    if (settings.enabled.has("sportapi")) {
+      await service.refreshSports({ store, events: [], config: settings, now, deadline: now + 24_000,
+        includeAnalysisCatalog: true, preserveAgenda: true });
+    }
     return empty;
   }
   const previous = await blobs.readRecord(store, history.HISTORY_KEY);
@@ -31,7 +35,7 @@ exports.handler = async (event) => {
     snapshot = { version: 1, updatedAt: now, events: {} };
     await store.setJSON(service.SNAPSHOT_KEY, snapshot);
   } else {
-    snapshot = await service.refreshSports({ store, events: recent, config: settings, now, deadline: now + 24_000 });
+    snapshot = await service.refreshSports({ store, events: recent, config: settings, now, deadline: now + 24_000, includeAnalysisCatalog: true });
   }
   await store.setJSON(history.HISTORY_KEY, { updatedAt: now, events: history.recordFinals(recent, snapshot.events, now) });
   return empty;

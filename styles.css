@@ -691,7 +691,7 @@ h1 {
   border-color: var(--signal);
 }
 
-.refresh-button:disabled {
+.refresh-button[aria-disabled="true"] {
   color: rgba(255, 255, 255, 0.52);
   background: rgba(255, 255, 255, 0.08);
   border-color: rgba(255, 255, 255, 0.12);
@@ -3165,7 +3165,7 @@ textarea:focus {
 }
 
 @media (hover: hover) {
-  .refresh-button:not(:disabled):hover {
+  .refresh-button:not([aria-disabled="true"]):hover {
     color: var(--black);
     background: var(--signal);
     border-color: var(--signal);
@@ -4329,8 +4329,8 @@ body.is-tv-mode .watch-button {
   box-shadow: inset 0 0 0 1px var(--page-a-glow), 0 8px 24px var(--page-b-soft);
 }
 
-.refresh-button:not(:disabled):hover,
-.refresh-button:not(:disabled):focus-visible,
+.refresh-button:not([aria-disabled="true"]):hover,
+.refresh-button:focus-visible,
 .agenda-filter-trigger:hover,
 .agenda-filter-trigger:focus-visible {
   color: #fff;

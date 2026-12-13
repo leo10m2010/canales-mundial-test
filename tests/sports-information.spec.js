@@ -78,6 +78,79 @@ function memoryStore() {
   };
 }
 
+test("SportAPI analysis is cached, stays scoped to the agenda and follows the displayed team order", async () => {
+  const kickoff = "2026-12-12T17:00:00Z";
+  const time = Date.parse(kickoff) + 20 * 60_000;
+  const agendaEvent = { id: "match", title: "Lecce vs Sassuolo", names: ["Lecce", "Sassuolo"],
+    sport: "soccer", league: "Serie A", time: Date.parse(kickoff) };
+  const config = loadConfig({ SPORTS_DATA_PROVIDERS: "", SPORTAPI_API_KEY: "test-key" });
+  const store = memoryStore();
+  const analysisCalls = [];
+  const fetcher = async (url, { headers }) => {
+    expect(headers["X-Api-Key"]).toBe("test-key");
+    const path = new URL(url).pathname;
+    if (path.includes("/date/")) return Response.json({ success: true, date: path.split("/").at(-1), data: [
+      { id: 11, league_id: 12, league_name: "Italian Serie A", kickoff_utc: kickoff, status: "LIVE", minute: "20",
+        home_id: 32, away_id: 57, home_team: "Sassuolo", away_team: "Lecce", home_score: 0, away_score: 1 },
+      { id: 22, league_name: "Italian Serie A", kickoff_utc: kickoff, status: "LIVE", minute: "20",
+        home_id: 20, away_id: 21, home_team: "Milan", away_team: "Inter", home_score: 1, away_score: 1 },
+    ] });
+    analysisCalls.push(path);
+    if (path.endsWith("/11/stats")) return Response.json({ success: true, fixture_id: 11, available: true,
+      data: { home: { shots: 2, shots_on_target: 0, yellow_cards: null }, away: { shots: 5, shots_on_target: 3, yellow_cards: 0 } } });
+    if (path.endsWith("/h2h/32/57")) return Response.json({ success: true, team1: 32, team2: 57, data: [
+      { id: 9, home_id: 32, away_id: 57, date: "2026-05-01", home_score: 0, away_score: 2, status: "FT" },
+      { id: 11, home_id: 32, away_id: 57, date: "2026-12-12", home_score: 0, away_score: 1, status: "LIVE" },
+      { id: 8, home_id: 32, away_id: 60, date: "2026-04-01", home_score: 0, away_score: 4, status: "FT" },
+    ] });
+    if (path.endsWith("/standings/12")) return Response.json({ success: true, league: { id: 12 }, data: [
+      { team: { id: 32 }, form: [{ date: "2026-11-29", result: "D" }] },
+      { team: { id: 57 }, form: [{ date: "2026-12-04", result: "W" }, { date: "2026-11-29", result: "L" },
+        { date: "2026-12-12", result: "W" }] },
+    ] });
+    throw new Error("unexpected_request");
+  };
+  const refresh = (clock) => refreshSports({ store, config, now: clock, events: [agendaEvent], fetcher });
+  const first = await refresh(time);
+  expect(Object.keys(first.events)).toEqual([agendaEvent.id]);
+  expect(first.events.match.analysis).toEqual({ provider: "sportapi", statsAt: time,
+    stats: [{ key: "shots", values: [5, 2] }, { key: "shots_on_target", values: [3, 0] }],
+    history: [{ date: "2026-05-01", scores: [2, 0] }], form: [["L", "W"], ["D"]] });
+  const next = await refresh(time + 60_000);
+  expect(next.events.match.analysis).toEqual(first.events.match.analysis);
+  const saved = await store.get("published/v1");
+  expect(saved.events.match.analysis).toEqual(first.events.match.analysis);
+  const quotas = await store.get("quotas/v1");
+  expect(quotas.used.footballAnalysis).toBe(3);
+  expect(analysisCalls.sort()).toEqual(["/api/fixtures/11/stats", "/api/fixtures/h2h/32/57", "/api/standings/12"]);
+});
+
+test("the analysis calendar publishes games without a signal and keeps them out of agenda matches", async () => {
+  const kickoff = "2026-12-12T16:00:00Z";
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const config = loadConfig({ SPORTS_DATA_PROVIDERS: "", SPORTAPI_API_KEY: "test-key" });
+  const store = memoryStore();
+  const calls = [];
+  const fetcher = async (url) => {
+    const date = url.split("/").at(-1);
+    calls.push(date);
+    return Response.json({ success: true, date, data: date === "2026-12-12" ? [
+      { id: 33, league_name: "Premier League", kickoff_utc: kickoff, status: "Scheduled", home_team: "Arsenal", away_team: "Fulham" },
+      { id: 34, league_name: "Serie A", kickoff_utc: "2026-12-12T03:00:00Z", status: "FT", home_team: "Lazio", away_team: "Milan" },
+      { id: 35, league_name: "Ligue 1", kickoff_utc: "2026-12-13T21:00:00Z", status: "Scheduled", home_team: "Lille", away_team: "Nice" },
+    ] : [] });
+  };
+  const refresh = (clock) => refreshSports({ store, config, now: clock, events: [], fetcher, includeAnalysisCatalog: true });
+  const snapshot = await refresh(now);
+  expect(Object.keys(snapshot.events)).toEqual([]);
+  expect(snapshot.analysisCatalog.map((event) => event.id)).toEqual(["33", "35"]);
+  expect(snapshot.analysisCatalog[0]).toMatchObject({ league: "Premier League", status: "scheduled",
+    participants: [{ name: "Arsenal", score: null }, { name: "Fulham", score: null }] });
+  const next = await refresh(now + 60_000);
+  expect(next.analysisCatalog).toEqual(snapshot.analysisCatalog);
+  expect(calls.sort()).toEqual(["2026-12-12", "2026-12-13", "2026-12-14"]);
+});
+
 test("SportAPI shares one request across both leagues and enriches only existing channel-backed fixtures", async () => {
   const day = "2026-12-12";
   const kickoff = day + "T17:00:00Z";
@@ -133,7 +206,7 @@ test("SportAPI uses no requests without an eligible match or when the monthly ce
     calls.push(url);
     return Response.json({ success: true, date: url.split("/").at(-1), data: [] });
   };
-  await refreshSports({ store, events: [{ ...event, time: now + 6 * 60_000 }], config, now, fetcher });
+  await refreshSports({ store, events: [{ ...event, time: now + 121 * 60_000 }], config, now, fetcher });
   expect(calls).toHaveLength(0);
   await store.setJSON("quotas/v1", { day: "2026-12-09", month: "2026-12", monthlyUsed: { sportapi: 7000 } });
   await refreshSports({ store, events: [event], config, now, fetcher });

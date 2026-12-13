@@ -28,6 +28,7 @@
         <nav class="mundial-destinations" aria-label="Navegación principal">
           <button type="button" data-home-link="inicio" aria-current="page">Inicio</button>
           <button type="button" data-home-link="agenda">Agenda</button>
+          <button type="button" data-home-link="analisis">Análisis</button>
           <button type="button" data-home-link="canales">Canales</button>
           <button type="button" data-home-link="favoritos">Favoritos</button>
         </nav>
@@ -106,6 +107,23 @@
           <div class="mundial-channel-grid" id="presetGroups"></div>
         </section>
 
+        <section class="mundial-section" id="analysisPanel" aria-labelledby="analysisTitle" hidden>
+          <h2 id="analysisTitle" tabindex="-1">Análisis</h2>
+          <div class="analysis-toolbar">
+            <div class="mundial-field">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
+              <input id="analysisSearch" type="search" aria-label="Busca partidos de análisis" placeholder="Equipo o competición" autocomplete="off" />
+            </div>
+            <div class="analysis-sources" aria-label="Sitios de análisis" role="group">
+              <a href="https://gambeta.ai/" target="_blank" rel="noopener noreferrer">Gambeta AI</a>
+              <a href="https://zcodesystem.com/aipicks/" target="_blank" rel="noopener noreferrer">ZCode</a>
+              <a href="https://www.flashscore.com/" target="_blank" rel="noopener noreferrer">Flashscore</a>
+            </div>
+          </div>
+          <div class="match-analysis-list" id="analysisMatches"></div>
+          <button class="mundial-secondary analysis-more" type="button" id="analysisMore" hidden>Mostrar más partidos</button>
+        </section>
+
         <section class="mundial-section" id="favoritesPanel" aria-labelledby="favoritesTitle" hidden>
           <h2 id="favoritesTitle" tabindex="-1">Favoritos</h2>
           <div class="mundial-saved-grid" id="savedEvents"></div>
@@ -123,7 +141,10 @@
           <div id="searchResults" class="mundial-search-results"></div>
         </section>
 
-        <dialog class="mundial-event-detail" id="eventDetail" aria-labelledby="eventDetailTitle" aria-modal="true"></dialog>
+        <dialog class="mundial-event-detail" id="eventDetail" aria-labelledby="eventDetailTitle">
+          <div id="eventDetailBody"></div>
+          <p class="sr-only" id="eventDetailScoreUpdate" role="status" aria-atomic="true"></p>
+        </dialog>
 
         <form class="embed-form" id="embedForm" hidden>
         <details class="custom-embed">

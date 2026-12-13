@@ -5,6 +5,7 @@ const { match, catalogKey, MINUTE } = require("./model");
 const { adapters, findSportsDbParticipants } = require("./adapters");
 const { scopesFor, sportsDay } = require("./config");
 const { approvedImage, validateImage, readBytes } = require("./artwork");
+const { footballAnalysisJobs, assembleFootballAnalysis } = require("./analysis");
 
 const DAY = 1440 * MINUTE;
 const MAX_HOLD = 4 * 60 * MINUTE;
@@ -16,6 +17,10 @@ const SNAPSHOT_KEY = "published/v1";
 
 function recordKey(prefix, value) {
   return prefix + "/" + createHash("sha256").update(value).digest("hex");
+}
+
+function fixtureRecordKey(job) {
+  return recordKey(job.provider === "sportapi" && job.sport === "soccer" ? "football-calendar-v2" : "fixtures", job.key);
 }
 
 async function inBatches(items, width, task) {
@@ -86,14 +91,15 @@ function requestBudget(config, now, previous, fetcher, deadline) {
   };
 }
 
-async function cachedQuery({ store, job, ttl, now, budget, config, catalog = false, allowRetry }) {
-  const key = recordKey(catalog ? "teams" : "fixtures", job.key);
+async function cachedQuery({ store, job, ttl, now, budget, config, catalog = false, allowRetry, analysis = false }) {
+  const key = analysis || catalog ? recordKey(analysis ? "match-analysis" : "teams", job.key) : fixtureRecordKey(job);
   const previous = await readRecord(store, key);
   if (previous?.backoffUntil > now || now - (previous?.updatedAt ?? -Infinity) < ttl) return previous;
   const adapter = adapters[job.provider];
   const provider = config.enabled.get(job.provider);
   const get = (url, headers) => budget.get(job.provider, url, headers);
-  const query = () => catalog ? adapter.getTeams(job, get)
+  const query = () => analysis ? adapter.getMatchAnalysis(job, get, provider.key)
+    : catalog ? adapter.getTeams(job, get)
     : job.active ? adapter.getLiveScores(job, get, provider.key) : adapter.getFixtures(job, get, provider.key);
   try {
     let data;
@@ -137,11 +143,14 @@ function plan(events, previous, config, now) {
     const sameDayScoreWindow = event.time <= now + 5 * MINUTE;
     const withinLiveWindow = event.time >= now - MAX_HOLD;
     const scopes = scopesFor(event, config).filter((job) =>
-      SCORE_FEEDS.has(job.provider) ? sameDayScoreWindow : event.time >= now - 2 * MAX_HOLD);
+      SCORE_FEEDS.has(job.provider)
+        ? sameDayScoreWindow || (job.provider === "sportapi" && event.sport === "soccer" && event.time <= now + 2 * 60 * MINUTE)
+        : event.time >= now - 2 * MAX_HOLD);
     eventJobs.set(event.id, scopes);
     for (const job of scopes) {
       const existing = jobs.get(job.key);
-      const jobActive = active && (!SCORE_FEEDS.has(job.provider) || withinLiveWindow);
+      const jobActive = active && (!SCORE_FEEDS.has(job.provider) || withinLiveWindow)
+        && (job.provider !== "sportapi" || event.sport !== "soccer" || sameDayScoreWindow);
       if (!existing) jobs.set(job.key, { ...job, active: jobActive, distance });
       else {
         existing.active ||= jobActive;
@@ -279,7 +288,35 @@ async function searchTeamArtwork(queries, tasks, config, budget, now) {
   });
 }
 
-async function refreshSports({ store, events, config, now = Date.now(), deadline, fetcher = fetch }) {
+async function loadAnalysisCatalog({ store, now, budget, config, data }) {
+  const day = sportsDay(now);
+  const start = Date.parse(day + "T00:00:00-05:00");
+  // UTC dates cover both Peru days, including games after 7 p.m. in Lima.
+  const dates = [day, sportsDay(now + DAY), sportsDay(now + 2 * DAY)];
+  const days = await inBatches(dates, 2, async (date) => {
+    const job = { provider: "sportapi", sport: "soccer", scope: "football-calendar", day: date, key: "sportapi/" + date };
+    const existing = data.get(job.key);
+    if (existing?.value) return existing;
+    return cachedQuery({ store, job, ttl: (date === day ? 30 : date === dates[1] ? 90 : 360) * MINUTE, now, budget, config });
+  });
+  const found = new Map();
+  for (const record of days.sort((a, b) => (b?.updatedAt || 0) - (a?.updatedAt || 0))) {
+    if (!record?.value || now - record.updatedAt > DAY) continue;
+    for (const candidate of record.value) {
+      if (found.has(candidate.id) || candidate.time < start || candidate.time >= start + 2 * DAY) continue;
+      const [home, away] = candidate.participants;
+      if (!home || !away) continue;
+      const row = { id: candidate.id, league: candidate.league, startsAt: new Date(candidate.time).toISOString(),
+        status: candidate.status, clock: candidate.clock, stale: Boolean(record.failures),
+        participants: [home, away].map(({ name, score }) => ({ name, score })) };
+      found.set(candidate.id, { row, matched: { candidate, order: [0, 1] } });
+    }
+  }
+  return [...found.values()].sort((a, b) => a.matched.candidate.time - b.matched.candidate.time);
+}
+
+async function refreshSports({ store, events, config, now = Date.now(), deadline, fetcher = fetch,
+  includeAnalysisCatalog = false, preserveAgenda = false }) {
   const [previous, savedCatalog, counts] = await Promise.all([
     readRecord(store, SNAPSHOT_KEY), readRecord(store, "catalog/v1"), readRecord(store, "quotas/v1"),
   ]);
@@ -297,7 +334,7 @@ async function refreshSports({ store, events, config, now = Date.now(), deadline
         : job.provider === "sportapi" ? (job.active ? (job.sport === "basketball" ? 2 * MINUTE : 50_000) : 60 * MINUTE)
         : job.active ? 50_000 : 9 * MINUTE, now, budget, config, allowRetry: job.active })]);
   const pendingJobs = primaryJobs.filter((job) => !primaryBatch.includes(job)).slice(0, 32);
-  const cached = await inBatches(pendingJobs, 8, async (job) => [job.key, await readRecord(store, recordKey("fixtures", job.key))]);
+  const cached = await inBatches(pendingJobs, 8, async (job) => [job.key, await readRecord(store, fixtureRecordKey(job))]);
   const data = new Map([...populated, ...cached]);
   if (config.enabled.has("bigballs")) {
     const missing = new Set();
@@ -331,6 +368,7 @@ async function refreshSports({ store, events, config, now = Date.now(), deadline
   const published = Object.create(null);
   const checkArtwork = new Map();
   const fallbackTeams = new Map();
+  const analysisMatches = [];
   const curated = (config.curated || []).flatMap((team) => {
     const id = String(team?.id || "");
     if (!team?.name || !team.sport || (team.aliases && !Array.isArray(team.aliases))
@@ -373,6 +411,8 @@ async function refreshSports({ store, events, config, now = Date.now(), deadline
     } else {
       row = result.row;
       stats.matched++;
+      const sportApiMatch = event.sport === "soccer" && result.matches.find(({ candidate }) => candidate.provider === "sportapi");
+      if (sportApiMatch) analysisMatches.push({ row, matched: sportApiMatch });
       if (FINISHED.has(row.status)) row.finalizedSeenAt = lastEvents[event.id]?.finalizedSeenAt || row.observedAt;
       if (row.stale) {
         stats.stale++;
@@ -461,12 +501,6 @@ async function refreshSports({ store, events, config, now = Date.now(), deadline
     if (row.provider === "bigballs") row.credit = "Big Balls Sports Data";
     if (row.provider === "football-data") row.credit = "Football data provided by the Football-Data.org API";
   }
-  const sportsApiState = Object.fromEntries([...SCORE_FEEDS].map((provider) => [provider,
-    scoreFeedState(jobs.filter((job) => job.provider === provider && data.has(job.key)).map((job) => data.get(job.key)))]));
-  const snapshot = { version: 1, updatedAt: now, events: published, ...sportsApiState };
-  const retained = Object.fromEntries(Object.entries(catalog).sort(([, a], [, b]) => b.updatedAt - a.updatedAt).slice(0, 3500));
-  await Promise.all([store.setJSON("catalog/v1", retained), store.setJSON("quotas/v1", budget.counts)]);
-  await store.setJSON(SNAPSHOT_KEY, snapshot);
   const providers = Object.fromEntries([...config.enabled.keys()].map((provider) => {
     const requested = jobs.filter((job) => job.provider === provider && data.has(job.key));
     const records = requested.map((job) => data.get(job.key));
@@ -474,6 +508,48 @@ async function refreshSports({ store, events, config, now = Date.now(), deadline
     const leagues = adapters[provider].getLeagues(records.flatMap((record) => record?.value || []));
     return [provider, { scopes: requested.length, leagues: leagues.length, states: [...new Set(states)] }];
   }));
+
+  const calendar = includeAnalysisCatalog && config.enabled.has("sportapi")
+    ? await loadAnalysisCatalog({ store, now, budget, config, data }) : [];
+  const coveredIds = new Set(analysisMatches.map(({ matched }) => matched.candidate.id));
+  const analysisPriority = ({ matched }) => ["live", "halftime"].includes(matched.candidate.status) ? 0
+    : matched.candidate.status === "scheduled" ? 1 : 2;
+  for (const entry of [...calendar].sort((a, b) => analysisPriority(a) - analysisPriority(b))) {
+    const { candidate } = entry.matched;
+    if (!coveredIds.has(candidate.id) && candidate.time <= now + 2 * 60 * MINUTE) analysisMatches.push(entry);
+  }
+  if (analysisMatches.length) {
+    const requests = new Map();
+    for (const { matched } of analysisMatches) {
+      for (const job of footballAnalysisJobs(matched, now)) requests.set(job.key, job);
+    }
+    let remainingAnalysisRequests = 3;
+    const analysisBudget = {
+      get(provider, url, headers) {
+        const { used, monthlyUsed } = budget.counts;
+        if (!remainingAnalysisRequests || (used.footballAnalysis || 0) >= 90
+          || (monthlyUsed.footballAnalysis || 0) >= 900) throw new Error("request_budget");
+        remainingAnalysisRequests--;
+        used.footballAnalysis = (used.footballAnalysis || 0) + 1;
+        monthlyUsed.footballAnalysis = (monthlyUsed.footballAnalysis || 0) + 1;
+        return budget.get(provider, url, headers);
+      },
+    };
+    const records = new Map(await inBatches([...requests.values()], 4, async (job) => [job.key,
+      await cachedQuery({ store, job, ttl: job.ttl, now, budget: analysisBudget, config, analysis: true })]));
+    for (const { row, matched } of analysisMatches) {
+      const analysis = assembleFootballAnalysis(matched, now, records);
+      if (analysis) row.analysis = analysis;
+    }
+  }
+  const sportsApiState = Object.fromEntries([...SCORE_FEEDS].map((provider) => [provider,
+    scoreFeedState(jobs.filter((job) => job.provider === provider && data.has(job.key)).map((job) => data.get(job.key)))]));
+  const snapshot = { version: 1, updatedAt: now, events: preserveAgenda ? lastEvents : published,
+    ...(preserveAgenda && previous ? { sportapi: previous.sportapi, bigballs: previous.bigballs } : sportsApiState),
+    ...(includeAnalysisCatalog && { analysisCatalog: calendar.map(({ row }) => row) }) };
+  const retained = Object.fromEntries(Object.entries(catalog).sort(([, a], [, b]) => b.updatedAt - a.updatedAt).slice(0, 3500));
+  await Promise.all([store.setJSON("catalog/v1", retained), store.setJSON("quotas/v1", budget.counts)]);
+  await store.setJSON(SNAPSHOT_KEY, snapshot);
   console.info("[sports] refresh", JSON.stringify({ eligible: events.length, jobs: populated.length, ...stats, providers, samples }));
   return snapshot;
 }

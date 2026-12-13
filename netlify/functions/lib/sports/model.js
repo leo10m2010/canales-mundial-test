@@ -36,6 +36,7 @@ function fixture(raw, context) {
     id, provider: context.provider, sport, country: str(raw.country), league: str(raw.league || context.league),
     scope: str(raw.scope || context.scope), time, title: str(raw.title), period: str(raw.period), clock: str(raw.clock),
     status: STATUSES.has(raw.status) ? raw.status : null, participants,
+    ...(Number.isSafeInteger(raw.leagueId) && raw.leagueId > 0 && { leagueId: raw.leagueId }),
     ...(Number.isInteger(raw.matchday) && { matchday: raw.matchday }),
   };
 }

@@ -33,6 +33,8 @@ test("centers match details and updates the confirmed live score in the open pan
   await row.getByRole("button", { name: "Lecce vs Sassuolo" }).click();
   const dialog = page.locator("#eventDetail[open]");
   await expect(dialog.getByText("Marcador pendiente")).toBeVisible();
+  const scoreUpdate = dialog.getByRole("status");
+  await expect(scoreUpdate).toBeEmpty();
   const box = await dialog.boundingBox();
   expect(Math.abs(box.x + box.width / 2 - page.viewportSize().width / 2)).toBeLessThan(3);
 
@@ -40,6 +42,7 @@ test("centers match details and updates the confirmed live score in the open pan
   await page.evaluate(() => loadStreamxSchedule({ forceRefresh: true }));
   await expect(dialog.locator(".mundial-detail-score.is-confirmed")).toHaveText("0 – 0");
   await expect(row.locator(".agenda-event-link .event-scoreline")).toHaveText("0 — 0");
+  await expect(scoreUpdate).toHaveText("Marcador actualizado. Lecce 0, Sassuolo 0.");
 
   score = 1;
   await page.evaluate(() => {
@@ -48,11 +51,126 @@ test("centers match details and updates the confirmed live score in the open pan
   });
   await expect(dialog.locator(".mundial-detail-score.is-confirmed")).toHaveText("1 – 0");
   await expect(dialog.getByText(/32′/)).toBeVisible();
-  await expect(dialog.getByRole("link", { name: "Datos deportivos · SportAPI" })).toHaveAttribute("href", "https://sportapi.ai/");
+  const credit = dialog.getByRole("link", { name: "Datos deportivos · SportAPI" });
+  await expect(credit).toHaveAttribute("href", "https://sportapi.ai/");
   await expect(row.locator(".agenda-event-link .event-scoreline")).toHaveText("1 — 0");
   await expect(row.locator(".agenda-entry-outcome .event-scoreline")).toHaveCount(0);
+  await credit.focus();
+  score = 2;
+  await page.evaluate(() => {
+    sportsInformationAttemptAt = 0;
+    return loadSportsInformation();
+  });
+  await expect(credit).toBeFocused();
+  await expect(scoreUpdate).toHaveText("Marcador actualizado. Lecce 2, Sassuolo 0.");
+  await expect(row.locator(".agenda-event-link .event-scoreline")).toHaveText("2 — 0");
   await page.keyboard.press("Escape");
   await expect(row.getByRole("button", { name: "Lecce vs Sassuolo" })).toBeFocused();
+});
+
+test("keeps the refresh button focused while the agenda loads", async ({ page }, testInfo) => {
+  let releaseRefresh;
+  const refreshReady = new Promise((resolve) => { releaseRefresh = resolve; });
+  let manualRefreshes = 0;
+  await page.route("**/.netlify/functions/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/streamx-events")) {
+      if (url.searchParams.has("v")) {
+        manualRefreshes += 1;
+        await refreshReady;
+      }
+      return route.fulfill({ json: { sports: [] } });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(`/?mode=${testInfo.project.name === "tv" ? "tv" : "pc"}`);
+  await page.locator('.mundial-nav button[data-home-link="agenda"]').click();
+  const refresh = page.getByRole("button", { name: "Actualizar agenda" });
+  await expect(refresh).toBeEnabled();
+  expect(manualRefreshes).toBe(0);
+  try {
+    await refresh.focus();
+    await page.keyboard.press("Enter");
+    await expect(refresh).toHaveAttribute("aria-busy", "true");
+    await expect(refresh).toBeDisabled();
+    await expect(refresh).toBeFocused();
+    await page.keyboard.press("Enter");
+  } finally {
+    releaseRefresh();
+  }
+  await expect(refresh).toBeEnabled();
+  await expect(refresh).toBeFocused();
+  expect(manualRefreshes).toBe(1);
+});
+
+test("lists matches without a signal in Análisis and opens an agenda report from the match sheet", async ({ page }, testInfo) => {
+  const instant = new Date().toISOString();
+  const event = (id, title) => ({ id, title, time: instant, status: "live",
+    servers: [{ name: "Principal", url: "https://streamxhd1.com/live1.php?stream=" + id }] });
+  let shots = 5;
+  const record = (originalId) => ({ originalId, provider: "sportapi", status: "live", externalIds: { sportapi: "11" },
+    startsAt: instant, observedAt: Date.now(), participants: [{ name: "Lecce", score: 1 }, { name: "Sassuolo", score: 0 }],
+    analysis: { provider: "sportapi", statsAt: Date.parse(instant), stats: [{ key: "shots", values: [shots, 0] }],
+      history: [{ date: "2026-05-01", scores: [0, 0] }], form: [["W", "D"], ["L"]] } });
+  await page.route("**/.netlify/functions/**", (route) => {
+    const { pathname: path, searchParams } = new URL(route.request().url());
+    if (path.endsWith("/streamx-events")) return route.fulfill({ json: { sports: [{ name: "Fútbol", leagues: [{ name: "Serie A",
+      events: [event("feature", "Parma vs Lazio"), event("report", "Lecce vs Sassuolo")],
+    }] }] } });
+    if (path.endsWith("/sports-information")) {
+      if (searchParams.get("catalog") === "analysis") return route.fulfill({ json: { version: 1, events: [
+        { id: "11", league: "Serie A", startsAt: instant, status: "live", participants: [{ name: "Lecce", score: 1 }, { name: "Sassuolo", score: 0 }] },
+        { id: "91", league: "Premier League", startsAt: instant, status: "scheduled", participants: [{ name: "Arsenal" }, { name: "Fulham" }] },
+      ] } });
+      return route.fulfill({ json: { version: 1, updatedAt: Date.now(), events: { report: record("report"), external: record("external") } } });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(`/?mode=${testInfo.project.name === "tv" ? "tv" : "pc"}`);
+  const analysisMenu = page.getByRole("navigation").getByRole("button", { name: "Análisis" });
+  await analysisMenu.click();
+  await expect(analysisMenu).toHaveAttribute("aria-current", "page");
+  const list = page.locator("#analysisMatches");
+  await expect(list.locator("details")).toHaveCount(2);
+  const external = list.locator('details[data-event-id="analysis:sportapi:91"]');
+  await expect(external.locator("summary")).toContainText("Arsenal vs Fulham");
+  const search = page.getByRole("searchbox", { name: "Busca partidos de análisis" });
+  await search.fill("Fulham");
+  await expect(list.locator("details")).toHaveCount(1);
+  await expect(external).toBeVisible();
+  await search.clear();
+  const report = list.locator('details[data-event-id="report"]');
+  const summary = report.locator("summary");
+  if (testInfo.project.name === "tv") {
+    await summary.focus();
+    await page.keyboard.press("Enter");
+  } else {
+    await summary.click();
+  }
+  await expect(report.getByRole("row", { name: "5 Remates 0" })).toBeVisible();
+  await expect(report.getByText("Lecce 0 – 0 Sassuolo")).toBeVisible();
+  await expect(report.getByRole("heading", { name: "Forma reciente en liga" })).toBeVisible();
+  await expect(report.locator(".match-analysis-form li")).toHaveCount(3);
+  await expect(report.getByRole("link", { name: "Fuente del análisis · SportAPI" })).toHaveAttribute("href", "https://sportapi.ai/");
+  await summary.focus();
+  shots = 7;
+  await page.evaluate(() => {
+    sportsInformationAttemptAt = 0;
+    return loadSportsInformation();
+  });
+  await expect(summary).toBeFocused();
+  await expect(report.getByRole("row", { name: "7 Remates 0" })).toBeVisible();
+  await page.getByRole("navigation").getByRole("button", { name: "Agenda" }).click();
+  await expect(page.locator("#agendaGrid").getByText(/Arsenal/)).toHaveCount(0);
+  await page.locator('#agendaGrid [data-event-id="report"]').getByRole("button", { name: "Lecce vs Sassuolo" }).click();
+  await page.getByRole("button", { name: "Ver análisis del partido" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(analysisMenu).toHaveAttribute("aria-current", "page");
+  await expect(summary).toBeFocused();
+  await expect(report.getByRole("row", { name: "7 Remates 0" })).toBeVisible();
+  await page.goto(`/?view=analisis&mode=${testInfo.project.name === "tv" ? "tv" : "pc"}`);
+  await expect(analysisMenu).toHaveAttribute("aria-current", "page");
+  await expect(external).toBeVisible();
 });
 
 test("keeps the agenda and real logo URLs while navigating, searching and opening a signal", async ({ page }, testInfo) => {
