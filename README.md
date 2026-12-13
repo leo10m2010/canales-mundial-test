@@ -73,6 +73,7 @@ La agenda de Mundial+ admite eventos con una señal publicada o con un canal anu
 | TheSportsDB | Calendario por disciplina. Respaldo para MotoGP, boxeo, rugby y voleibol según cobertura | `SPORTSDB_PRODUCTION_KEY` y permiso de datos |
 | API-Football | Competiciones de fútbol configuradas | `API_FOOTBALL_KEY` y `SPORTS_API_FOOTBALL_LEAGUES` |
 | SportAPI | Marcadores en vivo de Serie A, Ligue 1, MLS y NBA en el plan gratuito | `SPORTAPI_API_KEY` |
+| Big Balls Sports Data | Respaldo de Serie A, Ligue 1 y MLS cuando falta un marcador reciente de SportAPI | `BIGBALLS_API_KEY` |
 | Football-Data | Competiciones de fútbol admitidas por el plan | `FOOTBALL_DATA_API_KEY` |
 | API-Rugby y API-Volleyball | Competiciones configuradas de rugby y voleibol | Claves y mapas de ligas de cada deporte |
 
@@ -83,6 +84,8 @@ La agenda de Mundial+ admite eventos con una señal publicada o con un canal anu
 La tarea corre cada minuto y guarda en Netlify Blobs los marcadores, las coincidencias, los participantes y la caché de consultas. Resultados conserva los partidos de la agenda durante 24 horas desde su final confirmado o estimado. El marcador solo aparece cuando el proveedor lo publica. OpenLigaDB comprueba la fecha de cambio de la jornada durante los partidos y reutiliza los datos entre actualizaciones. La bitácora de Netlify registra coincidencias ambiguas, escudos faltantes y fallos por proveedor.
 
 Para habilitar SportAPI, crea una clave en el [panel gratuito](https://sportapi.ai/authorize), guarda `SPORTAPI_API_KEY` en Netlify con alcance **Functions** para producción y ejecuta un nuevo despliegue. La función agrupa consultas por fecha y deporte, actualiza los partidos de Serie A, Ligue 1, MLS y NBA de la agenda y recupera los resultados recientes. El campo `sportapi` de `/.netlify/functions/sports-information` indica si a Netlify le falta la variable, el proveedor rechazó la clave o la lectura funciona. El plan gratuito admite hasta 1.000 consultas diarias y 7.000 por mes en UTC. [Planes](https://sportapi.ai/pricing) · [Condiciones de uso](https://sportapi.ai/terms)
+
+El respaldo de fútbol se activa al guardar `BIGBALLS_API_KEY` en el mismo contexto y desplegar de nuevo. En el [registro gratuito](https://bigballsdata.com/get-started?sport=football) selecciona fútbol. Se consulta cerca de la hora del partido y solo cuando no hay un marcador reciente de SportAPI. El plan gratuito cubre un deporte a la vez y su cuota es independiente. Si se agotan ambas cuotas, se conserva temporalmente el último marcador disponible, marcado como desactualizado. [Planes](https://bigballsdata.com/pricing) · [Condiciones de uso](https://bigballsdata.com/legal/terms)
 
 Flashscore y SofaScore quedan fuera de los adaptadores disponibles. La disponibilidad y la frecuencia del marcador dependen del deporte, los permisos y la cobertura contratada. [OpenLigaDB](https://openligadb.de/en/terms-of-use) · [TheSportsDB](https://www.thesportsdb.com/docs_terms_of_use.php) · [NHL](https://www.nhl.com/info/terms-of-service) · [API-SPORTS](https://api-sports.io/terms) · [Football-Data](https://www.football-data.org/about)
 

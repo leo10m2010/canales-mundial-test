@@ -9,6 +9,7 @@ const OPENLIGA_HEADERS = { "User-Agent": "MundialPlus/5 (+https://github.com/leo
 const FOOTBALL_DATA = "https://api.football-data.org/v4/competitions/";
 const API_FOOTBALL = "https://v3.football.api-sports.io/fixtures";
 const SPORTAPI = "https://sportapi.ai/api/";
+const BIGBALLS = "https://api.bigballsdata.com/v1/";
 const SPORTSDB = "https://www.thesportsdb.com/api/v1/json/";
 
 function requireList(value) {
@@ -193,6 +194,31 @@ function sportApiFixtures(data, job) {
   });
 }
 
+function bigBallsFixtures(data, job) {
+  if (data?.error) throw new Error("invalid_schema");
+  return requireList(data?.data).flatMap((game) => {
+    const league = sportApiLeague(game?.league);
+    if (game?.sport !== "football" || league?.scope !== job.scope || game.time_precision === "date") return [];
+    const status = statusFor(game.status);
+    const hasScore = ["live", "halftime", "finished"].includes(status);
+    return [{
+      id: game.id, time: game.kickoff_utc, league: league.league, country: league.country, status,
+      participants: ["home", "away"].map((side) => ({
+        id: game[side]?.id, name: game[side]?.name, aliases: [game[side]?.short_name],
+        score: hasScore ? game.score?.[side] : null, side,
+      })),
+    }];
+  });
+}
+
+function bigBallsUrl(resource, job) {
+  return BIGBALLS + resource + "?" + new URLSearchParams({ league: job.league, date: job.day, limit: "50" });
+}
+
+function bigBallsHeaders(key) {
+  return { "X-Api-Key": key, "Bbs-Version": "2026-11-09" };
+}
+
 function apiGamesRequest(host, job, key) {
   const query = new URLSearchParams({ date: job.day, league: job.league, season: job.season, timezone: "UTC" });
   return [host + "/games?" + query, { "x-apisports-key": key }];
@@ -313,6 +339,7 @@ const adapters = {
       : "fixtures/date/" + job.day;
     return [SPORTAPI + path, { "X-Api-Key": key }];
   }, sportApiFixtures),
+  bigballs: adapter((job, key) => [bigBallsUrl("matches", job), bigBallsHeaders(key)], bigBallsFixtures),
   "api-rugby": adapter((job, key) => apiGamesRequest("https://v1.rugby.api-sports.io", job, key), apiGamesFixtures),
   "api-volleyball": adapter((job, key) => apiGamesRequest("https://v1.volleyball.api-sports.io", job, key), apiGamesFixtures),
   thesportsdb: adapter((job, key) => {
@@ -320,6 +347,26 @@ const adapters = {
     if (job.scope) query.set("l", job.scope);
     return [SPORTSDB + encodeURIComponent(key) + "/eventsday.php?" + query];
   }, dbFixtures),
+};
+
+adapters.bigballs.getLiveScores = async function (job, get, key) {
+  const fixtures = await this.getFixtures(job, get, key);
+  if (!fixtures.some((row) => row.status !== "finished")) return fixtures;
+  const data = await get(bigBallsUrl("scores", job), bigBallsHeaders(key));
+  if (data?.error || !data?.data || (data.data.scores !== null && !Array.isArray(data.data.scores?.value))) {
+    throw new Error("invalid_schema");
+  }
+  const updates = new Map(list(data.data.scores?.value).filter((row) => row?.match_id).map((row) => [row.match_id, row]));
+  return fixtures.map((row) => {
+    const update = updates.get(row.id);
+    const status = statusFor(update?.status);
+    const scores = [score(update?.home), score(update?.away)];
+    if (!["live", "halftime", "finished"].includes(status) || scores.includes(null)
+        || (row.status === "finished" && status !== "finished")) return row;
+    const elapsed = update.clock?.elapsed_seconds;
+    return { ...row, status, clock: status === "live" && Number.isInteger(elapsed) && elapsed >= 0 ? Math.floor(elapsed / 60) + "′" : "",
+      participants: row.participants.map((team, index) => ({ ...team, score: scores[index] })) };
+  });
 };
 
 adapters.openligadb.refreshMatchday = async (job, get, previous, now) => {

@@ -8,7 +8,8 @@ const { approvedImage, validateImage, readBytes } = require("./artwork");
 
 const DAY = 1440 * MINUTE;
 const MAX_HOLD = 4 * 60 * MINUTE;
-const PROVIDER_ORDER = ["nhl", "espn", "sportapi", "api-football", "api-rugby", "api-volleyball", "football-data", "openligadb", "thesportsdb"];
+const PROVIDER_ORDER = ["nhl", "espn", "sportapi", "bigballs", "api-football", "api-rugby", "api-volleyball", "football-data", "openligadb", "thesportsdb"];
+const SCORE_FEEDS = new Set(["sportapi", "bigballs"]);
 const FINISHED = new Set(["finished", "canceled"]);
 const STORAGE_NAME = "mundial-sports-information";
 const SNAPSHOT_KEY = "published/v1";
@@ -27,6 +28,12 @@ async function inBatches(items, width, task) {
 
 function isCurrent(row, now) {
   return row && now - row.updatedAt <= MAX_HOLD;
+}
+
+function scoreFeedState(records) {
+  if (records.some((row) => ["http_401", "http_403"].includes(row?.failureCode))) return "credentials_rejected";
+  if (records.some((row) => row?.updatedAt && !row.failures)) return "ready";
+  return records.length ? "pending" : "idle";
 }
 
 function requestBudget(config, now, previous, fetcher, deadline) {
@@ -130,11 +137,11 @@ function plan(events, previous, config, now) {
     const sameDayScoreWindow = event.time <= now + 5 * MINUTE;
     const withinLiveWindow = event.time >= now - MAX_HOLD;
     const scopes = scopesFor(event, config).filter((job) =>
-      job.provider === "sportapi" ? sameDayScoreWindow : event.time >= now - 2 * MAX_HOLD);
+      SCORE_FEEDS.has(job.provider) ? sameDayScoreWindow : event.time >= now - 2 * MAX_HOLD);
     eventJobs.set(event.id, scopes);
     for (const job of scopes) {
       const existing = jobs.get(job.key);
-      const jobActive = active && (job.provider !== "sportapi" || withinLiveWindow);
+      const jobActive = active && (!SCORE_FEEDS.has(job.provider) || withinLiveWindow);
       if (!existing) jobs.set(job.key, { ...job, active: jobActive, distance });
       else {
         existing.active ||= jobActive;
@@ -158,6 +165,23 @@ function referenceTeam(job, participant, teams) {
     darkLogo: reference.darkLogo || participant.darkLogo };
 }
 
+function completeScore(candidate) {
+  return candidate.participants.length === 2 && candidate.participants.every((team) => Number.isFinite(team.score));
+}
+
+function needsFootballBackup(event, jobs, data, now) {
+  const primary = jobs.filter((job) => job.provider === "sportapi");
+  const candidates = primary.flatMap((job) => {
+    const record = data.get(job.key);
+    return record?.failures === 0 && now - record.updatedAt <= 2 * MINUTE ? record.value : [];
+  });
+  const result = match(event, candidates, new Set(primary.map((job) => job.scope)));
+  if (result.state !== "matched") return true;
+  const { candidate } = result;
+  return !completeScore(candidate) && !["postponed", "canceled", "suspended"].includes(candidate.status)
+    && (candidate.status !== "scheduled" || event.time <= now);
+}
+
 function sportsResult(event, data, jobs, teamRefs, stats, now) {
   const matches = [];
   for (const provider of PROVIDER_ORDER) {
@@ -176,7 +200,13 @@ function sportsResult(event, data, jobs, teamRefs, stats, now) {
   if (!matches.length) return null;
   const hasScore = ({ candidate }) => candidate.participants.some((team) => team.score !== null || team.segments.some(Number.isFinite));
   const stale = ({ candidate }) => Boolean(candidate.record.failures || now - candidate.record.updatedAt > 2 * MINUTE);
-  const quality = (entry) => 8 * Number(!stale(entry)) + 2 * Number(Boolean(entry.candidate.status)) + Number(hasScore(entry));
+  const quality = (entry) => {
+    const candidate = entry.candidate;
+    const confirmedState = ["postponed", "canceled", "suspended"].includes(candidate.status);
+    return 8 * Number(!stale(entry)) + 2 * Number(Boolean(candidate.status)) + Number(hasScore(entry))
+      + 10 * Number(completeScore(candidate) || (confirmedState && !stale(entry)))
+      + 2 * Number(FINISHED.has(candidate.status));
+  };
   const preferred = [...matches].sort((a, b) => quality(b) - quality(a))[0];
   const { candidate, order, confidence } = preferred;
   const participants = order.length ? order.map((index) => candidate.participants[index])
@@ -257,17 +287,33 @@ async function refreshSports({ store, events, config, now = Date.now(), deadline
   const catalog = savedCatalog || {};
   const budget = requestBudget(config, now, counts, fetcher, deadline || Date.now() + 20_000);
   const { eventJobs, jobs } = plan(events, lastEvents, config, now);
-  const overflow = jobs.slice(8);
+  const primaryJobs = jobs.filter((job) => job.provider !== "bigballs");
+  const overflow = primaryJobs.slice(8);
   const offset = overflow.length ? (Math.floor(now / MINUTE) * 6) % overflow.length : 0;
-  const batch = [...jobs.slice(0, 8), ...[...overflow.slice(offset), ...overflow.slice(0, offset)].slice(0, 6)];
-  const populated = await inBatches(batch, 4, async (job) => [job.key,
+  const primaryBatch = [...primaryJobs.slice(0, 8), ...[...overflow.slice(offset), ...overflow.slice(0, offset)].slice(0, 6)];
+  const populated = await inBatches(primaryBatch, 4, async (job) => [job.key,
     await cachedQuery({ store, job,
       ttl: job.provider === "openligadb" ? (job.active && job.distance <= 3 * 60 * MINUTE ? MINUTE : 6 * 60 * MINUTE)
         : job.provider === "sportapi" ? (job.active ? (job.sport === "basketball" ? 2 * MINUTE : 50_000) : 60 * MINUTE)
         : job.active ? 50_000 : 9 * MINUTE, now, budget, config, allowRetry: job.active })]);
-  const pendingJobs = jobs.filter((job) => !batch.includes(job)).slice(0, 32);
+  const pendingJobs = primaryJobs.filter((job) => !primaryBatch.includes(job)).slice(0, 32);
   const cached = await inBatches(pendingJobs, 8, async (job) => [job.key, await readRecord(store, recordKey("fixtures", job.key))]);
   const data = new Map([...populated, ...cached]);
+  if (config.enabled.has("bigballs")) {
+    const missing = new Set();
+    for (const event of events) {
+      const scopes = eventJobs.get(event.id) || [];
+      const backups = scopes.filter((job) => job.provider === "bigballs");
+      if (backups.length && needsFootballBackup(event, scopes, data, now)) {
+        for (const job of backups) missing.add(job.key);
+      }
+    }
+    const backupBatch = jobs.filter((job) => missing.has(job.key)).slice(0, 8);
+    const backupRecords = await inBatches(backupBatch, 3, async (job) => [job.key,
+      await cachedQuery({ store, job, ttl: (job.active ? 2 : 60) * MINUTE, now, budget, config })]);
+    for (const [key, value] of backupRecords) data.set(key, value);
+    populated.push(...backupRecords);
+  }
   const artConfigured = Object.keys(config.imageApprovals).length > 0;
   const teamJobs = new Map(jobs.filter((job) => (job.provider === "nhl" || (job.provider === "espn" && artConfigured
     && !["mma", "boxing", "tennis", "motogp", "f1"].includes(job.sport))) && data.get(job.key)?.value?.length)
@@ -412,20 +458,17 @@ async function refreshSports({ store, events, config, now = Date.now(), deadline
     }
     if (row.provider === "openligadb") row.credit = "OpenLigaDB · ODbL 1.0";
     if (row.provider === "sportapi") row.credit = "SportAPI";
+    if (row.provider === "bigballs") row.credit = "Big Balls Sports Data";
     if (row.provider === "football-data") row.credit = "Football data provided by the Football-Data.org API";
   }
-  const sportApiJobs = jobs.filter((job) => job.provider === "sportapi");
-  const sportApiRecords = sportApiJobs.map((job) => data.get(job.key));
-  const sportapi = sportApiRecords.some((row) => ["http_401", "http_403"].includes(row?.failureCode))
-    ? "credentials_rejected"
-    : sportApiRecords.some((row) => row?.updatedAt && !row.failures) ? "ready"
-      : sportApiJobs.length ? "pending" : "idle";
-  const snapshot = { version: 1, updatedAt: now, events: published, sportapi };
+  const sportsApiState = Object.fromEntries([...SCORE_FEEDS].map((provider) => [provider,
+    scoreFeedState(jobs.filter((job) => job.provider === provider && data.has(job.key)).map((job) => data.get(job.key)))]));
+  const snapshot = { version: 1, updatedAt: now, events: published, ...sportsApiState };
   const retained = Object.fromEntries(Object.entries(catalog).sort(([, a], [, b]) => b.updatedAt - a.updatedAt).slice(0, 3500));
   await Promise.all([store.setJSON("catalog/v1", retained), store.setJSON("quotas/v1", budget.counts)]);
   await store.setJSON(SNAPSHOT_KEY, snapshot);
   const providers = Object.fromEntries([...config.enabled.keys()].map((provider) => {
-    const requested = batch.filter((job) => job.provider === provider);
+    const requested = jobs.filter((job) => job.provider === provider && data.has(job.key));
     const records = requested.map((job) => data.get(job.key));
     const states = records.map((record) => adapters[provider].healthCheck(record, now));
     const leagues = adapters[provider].getLeagues(records.flatMap((record) => record?.value || []));

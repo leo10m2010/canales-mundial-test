@@ -20,16 +20,17 @@ const ROUTES = {
 const FOOTBALL_DATA = { "eng.1": "PL", "esp.1": "PD", "ita.1": "SA", "ger.1": "BL1", "fra.1": "FL1",
   "bra.1": "BSA", "uefa.champions": "CL" };
 const SPORTAPI_LEAGUES = [
-  { scope: "serie-a", league: "Serie A", country: "Italy", countries: ["italy", "italia", "it", "italie"],
+  { scope: "serie-a", backupCode: "seriea", league: "Serie A", country: "Italy", countries: ["italy", "italia", "it", "italie"],
     names: ["serie a", "italian serie a", "serie a enilive"], qualified: "italian serie a" },
-  { scope: "ligue-1", league: "Ligue 1", country: "France", countries: ["france", "francia", "fr"],
+  { scope: "ligue-1", backupCode: "ligue1", league: "Ligue 1", country: "France", countries: ["france", "francia", "fr"],
     names: ["ligue 1", "french ligue 1", "ligue 1 mcdonalds", "ligue 1 mcdonald s"], qualified: "french ligue 1" },
-  { scope: "mls", league: "MLS", country: "", countries: ["united states", "estados unidos", "us", "usa", "canada", "ca"],
+  { scope: "mls", backupCode: "mls", league: "MLS", country: "", countries: ["united states", "estados unidos", "us", "usa", "canada", "ca"],
     names: ["mls", "major league soccer", "us major league soccer"], qualified: "us major league soccer" },
 ];
 const MODE = { espn: {}, nhl: {}, openligadb: {}, thesportsdb: { key: "SPORTSDB_PRODUCTION_KEY" },
   "api-football": { key: "API_FOOTBALL_KEY" }, "football-data": { key: "FOOTBALL_DATA_API_KEY" },
   sportapi: { key: "SPORTAPI_API_KEY", dailyLimit: 1000, monthlyLimit: 7000 },
+  bigballs: { key: "BIGBALLS_API_KEY", dailyLimit: 1000 },
   "api-rugby": { key: "SPORTS_API_RUGBY_KEY" }, "api-volleyball": { key: "SPORTS_API_VOLLEYBALL_KEY" } };
 
 function sportApiLeague(name, country, upstream = false) {
@@ -57,12 +58,12 @@ function loadConfig(env = process.env, warn = console.warn) {
   const enabled = new Map();
   const providers = new Set((env.SPORTS_DATA_PROVIDERS ?? "openligadb").toLowerCase().split(/[\s,]+/));
   if (env.SPORTAPI_API_KEY?.trim()) providers.add("sportapi");
+  if (env.BIGBALLS_API_KEY?.trim()) providers.add("bigballs");
   for (const id of providers) {
     if (!Object.hasOwn(MODE, id)) continue;
     const mode = MODE[id];
     const key = mode.key ? (env[mode.key] || (id === "thesportsdb" && env.THESPORTSDB_API_KEY) || "").trim() : "";
-    // The published terms of OpenLigaDB and SportAPI allow display in an app.
-    if (!["openligadb", "sportapi"].includes(id) && !(typeof permissions[id] === "string" && permissions[id].trim())) {
+    if (!["openligadb", "sportapi", "bigballs"].includes(id) && !(typeof permissions[id] === "string" && permissions[id].trim())) {
       warn("[sports] provider_disabled", id, "permission_required");
       continue;
     }
@@ -137,10 +138,12 @@ function scopesFor(event, config) {
     add("football-data", league, league + "/" + utcDay, { league, day: utcDay });
   }
   const sportApi = event.sport === "soccer" && sportApiLeague(event.league, event.country);
-  if (sportApi && event.names?.length === 2 && config.enabled.has("sportapi")) {
-    for (const date of new Set([sportsDay(event.time, "Europe/Paris"), utcDay])) {
+  if (sportApi && event.names?.length === 2) {
+    const fixtureDay = sportApi.scope === "mls" ? day : sportsDay(event.time, "Europe/Paris");
+    for (const date of new Set([fixtureDay, utcDay])) {
       add("sportapi", sportApi.scope, date, { day: date });
     }
+    add("bigballs", sportApi.scope, sportApi.backupCode + "/" + utcDay, { day: utcDay, league: sportApi.backupCode });
   }
   if (event.sport === "basketball" && fold(event.league) === "nba" && event.names?.length === 2) {
     add("sportapi", "nba", "basketball/" + day, { day });

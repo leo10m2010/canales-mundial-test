@@ -161,7 +161,7 @@ test("SportAPI updates MLS and NBA agenda fixtures with their own schedules and 
       { id: 24, league: { slug: "nba" }, start: kickoff, status: "Q3", period: 3, clock: "4:12",
         home: { name: "Charlotte Hornets", score: 87 }, away: { name: "Washington Wizards", score: 81 } },
     ] });
-    return Response.json({ success: true, date: "2026-12-13", data: [
+    return Response.json({ success: true, date: input.split("/").at(-1), data: [
       { id: 31, league_name: "US Major League Soccer", league_geo: "US", kickoff_utc: kickoff, status: "LIVE",
         minute: "67", home_team: "Vancouver Whitecaps FC", away_team: "St. Louis CITY SC", home_score: 2, away_score: 1 },
     ] });
@@ -169,6 +169,7 @@ test("SportAPI updates MLS and NBA agenda fixtures with their own schedules and 
   const snapshot = await refreshSports({ store, events, config, now: time + 60 * 60_000, fetcher });
   expect(calls.sort()).toEqual([
     "https://sportapi.ai/api/basketball/games/date/2026-12-12?tz=America%2FLima&league=nba",
+    "https://sportapi.ai/api/fixtures/date/2026-12-12",
     "https://sportapi.ai/api/fixtures/date/2026-12-13",
   ]);
   expect(snapshot.sportapi).toBe("ready");
@@ -202,6 +203,66 @@ test("SportAPI can backfill a recent final and reports an authentication failure
     fetcher: () => Response.json({ success: false }, { status: 401 }) });
   expect(rejected.sportapi).toBe("credentials_rejected");
   expect(rejected.events).toEqual({});
+});
+
+test("football scores use the backup after a quota rejection and return to SportAPI when it recovers", async () => {
+  const date = "2026-12-12";
+  const kickoff = date + "T17:00:00Z";
+  const time = Date.parse(kickoff);
+  const clock = time + 45 * 60_000;
+  const config = loadConfig({ SPORTS_DATA_PROVIDERS: "", SPORTAPI_API_KEY: "primary-test-key", BIGBALLS_API_KEY: "backup-test-key" });
+  const event = { id: "agenda-lecce", league: "Serie A", sport: "soccer", time, title: "Lecce vs Sassuolo", names: ["Lecce", "Sassuolo"] };
+  const store = memoryStore();
+  const calls = [];
+  let capped = false;
+  let backupCapped = false;
+  let backupScore = 0;
+  async function fetcher(url, options) {
+    const destination = new URL(url);
+    calls.push(destination.hostname + destination.pathname);
+    if (destination.hostname === "sportapi.ai") {
+      expect(options.headers["X-Api-Key"]).toBe("primary-test-key");
+      if (capped) return Response.json({ success: false, scope: "day" }, { status: 429, headers: { "Retry-After": "300" } });
+      return Response.json({ success: true, date, data: [{ id: 11, kickoff_utc: kickoff, league_name: "Italian Serie A",
+        status: "LIVE", home_team: "Lecce", away_team: "Sassuolo", home_score: 0, away_score: 1 }] });
+    }
+    expect(options.headers["X-Api-Key"]).toBe("backup-test-key");
+    expect(destination.searchParams.get("league")).toBe("seriea");
+    if (backupCapped) return Response.json({ error: { code: "rate_limit" } }, { status: 429 });
+    if (destination.pathname.endsWith("/matches")) return Response.json({ data: [
+      { id: "bbs-match", kickoff_utc: kickoff, league: "Serie A", sport: "football", status: "live",
+        home: { name: "Sassuolo" }, away: { name: "Lecce" }, score: { home: 1, away: 0 } },
+      { id: "outside", kickoff_utc: kickoff, league: "Serie A", sport: "football", status: "live",
+        home: { name: "Milan" }, away: { name: "Napoli" }, score: { home: 2, away: 0 } },
+    ] });
+    return Response.json({ data: { scores: { value: [
+      { match_id: "bbs-match", status: "live", home: 1, away: backupScore, clock: { elapsed_seconds: 3120 } },
+      { match_id: "unrelated", status: "live", home: 4, away: 0 },
+    ] } } });
+  }
+  const refresh = (at) => refreshSports({ store, events: [event], config, now: at, fetcher });
+  const primary = await refresh(clock);
+  expect(primary.events[event.id].provider).toBe("sportapi");
+  expect(primary.bigballs).toBe("idle");
+  expect(calls).toEqual(["sportapi.ai/api/fixtures/date/" + date]);
+  capped = true;
+  backupScore = 1;
+  const fallback = await refresh(clock + 60_000);
+  expect(fallback.bigballs).toBe("ready");
+  expect(Object.keys(fallback.events)).toEqual([event.id]);
+  expect(fallback.events[event.id]).toMatchObject({ provider: "bigballs", credit: "Big Balls Sports Data",
+    clock: "52′", participants: [{ score: 1 }, { score: 1 }] });
+  expect(calls.slice(1)).toEqual(["sportapi.ai/api/fixtures/date/" + date, "api.bigballsdata.com/v1/matches",
+    "api.bigballsdata.com/v1/scores"]);
+  capped = false;
+  const recovered = await refresh(clock + 6 * 60_000);
+  expect(recovered.events[event.id].provider).toBe("sportapi");
+  expect(calls).toHaveLength(5);
+  capped = true;
+  backupCapped = true;
+  const retained = await refresh(clock + 7 * 60_000);
+  expect(retained.events[event.id]).toMatchObject({ provider: "sportapi", stale: true,
+    participants: [{ score: 0 }, { score: 1 }] });
 });
 
 function testConfig(quota = 20) {
