@@ -11,6 +11,7 @@
     ["west brom", "west bromwich albion"], ["ad ceuta", "ceuta"], ["augsburgo", "augsburg"],
     ["olympique lyon", "lyon"], ["olympique lyonnais", "lyon"],
     ["olympique marsella", "marseille"], ["olympique de marsella", "marseille"], ["olympique de marseille", "marseille"],
+    ["marsella", "marseille"], ["st louis city sc", "st louis city"], ["la clippers", "los angeles clippers"],
     ["as monaco", "monaco"], ["stade rennais", "rennes"], ["lille osc", "lille"],
     ["us lecce", "lecce"], ["sassuolo calcio", "sassuolo"], ["us sassuolo calcio", "sassuolo"],
   ]);

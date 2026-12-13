@@ -24,6 +24,8 @@ const SPORTAPI_LEAGUES = [
     names: ["serie a", "italian serie a", "serie a enilive"], qualified: "italian serie a" },
   { scope: "ligue-1", league: "Ligue 1", country: "France", countries: ["france", "francia", "fr"],
     names: ["ligue 1", "french ligue 1", "ligue 1 mcdonalds", "ligue 1 mcdonald s"], qualified: "french ligue 1" },
+  { scope: "mls", league: "MLS", country: "", countries: ["united states", "estados unidos", "us", "usa", "canada", "ca"],
+    names: ["mls", "major league soccer", "us major league soccer"], qualified: "us major league soccer" },
 ];
 const MODE = { espn: {}, nhl: {}, openligadb: {}, thesportsdb: { key: "SPORTSDB_PRODUCTION_KEY" },
   "api-football": { key: "API_FOOTBALL_KEY" }, "football-data": { key: "FOOTBALL_DATA_API_KEY" },
@@ -139,6 +141,9 @@ function scopesFor(event, config) {
     for (const date of new Set([sportsDay(event.time, "Europe/Paris"), utcDay])) {
       add("sportapi", sportApi.scope, date, { day: date });
     }
+  }
+  if (event.sport === "basketball" && fold(event.league) === "nba" && event.names?.length === 2) {
+    add("sportapi", "nba", "basketball/" + day, { day });
   }
   if (apiProvider && Number.isSafeInteger(apiLeague?.league) && /^\d{4}(?:-\d{4})?$/.test(String(apiLeague.season))) {
     const { league, season: apiSeason } = apiLeague;

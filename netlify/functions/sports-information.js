@@ -27,6 +27,7 @@ exports.handler = async (request) => {
       "Netlify-CDN-Cache-Control": "public, durable, s-maxage=30, stale-while-revalidate=30",
     },
     body: JSON.stringify({ version: 1, updatedAt: stored?.updatedAt ?? null, events,
+      sportapi: config.enabled.has("sportapi") ? stored?.sportapi || "pending" : "not_configured",
       results: publicResults(archive, config.enabled, Date.now()) }),
   };
 };

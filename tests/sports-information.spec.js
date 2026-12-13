@@ -143,6 +143,67 @@ test("SportAPI uses no requests without an eligible match or when the monthly ce
   expect(calls).toEqual(["https://sportapi.ai/api/fixtures/date/2027-01-01"]);
 });
 
+test("SportAPI updates MLS and NBA agenda fixtures with their own schedules and score formats", async () => {
+  const kickoff = "2026-12-13T01:00:00Z";
+  const time = Date.parse(kickoff);
+  const config = loadConfig({ SPORTS_DATA_PROVIDERS: "", SPORTAPI_API_KEY: "test-key" });
+  const calls = [];
+  const events = [
+    { id: "nba", sport: "basketball", league: "NBA", names: ["Charlotte Hornets", "Washington Wizards"] },
+    { id: "nba-outside", sport: "basketball", league: "WNBA", names: ["Charlotte Hornets", "Washington Wizards"] },
+    { id: "mls", sport: "soccer", league: "MLS", names: ["Vancouver Whitecaps", "St. Louis City"] },
+    { id: "ufc", sport: "mma", league: "UFC", names: ["Charles Oliveira", "Diego Lopes"] },
+  ].map((event) => ({ ...event, time, title: event.names.join(" vs ") }));
+  const store = memoryStore();
+  const fetcher = async (input) => {
+    calls.push(input);
+    if (input.includes("/basketball/")) return Response.json({ success: true, date: "2026-12-12", data: [
+      { id: 24, league: { slug: "nba" }, start: kickoff, status: "Q3", period: 3, clock: "4:12",
+        home: { name: "Charlotte Hornets", score: 87 }, away: { name: "Washington Wizards", score: 81 } },
+    ] });
+    return Response.json({ success: true, date: "2026-12-13", data: [
+      { id: 31, league_name: "US Major League Soccer", league_geo: "US", kickoff_utc: kickoff, status: "LIVE",
+        minute: "67", home_team: "Vancouver Whitecaps FC", away_team: "St. Louis CITY SC", home_score: 2, away_score: 1 },
+    ] });
+  };
+  const snapshot = await refreshSports({ store, events, config, now: time + 60 * 60_000, fetcher });
+  expect(calls.sort()).toEqual([
+    "https://sportapi.ai/api/basketball/games/date/2026-12-12?tz=America%2FLima&league=nba",
+    "https://sportapi.ai/api/fixtures/date/2026-12-13",
+  ]);
+  expect(snapshot.sportapi).toBe("ready");
+  expect(Object.keys(snapshot.events).sort()).toEqual(["mls", "nba"]);
+  expect(snapshot.events.nba).toMatchObject({ status: "live", period: "3C", clock: "4:12",
+    participants: [{ score: 87 }, { score: 81 }] });
+  expect(snapshot.events.mls).toMatchObject({ status: "live", clock: "67′", participants: [{ score: 2 }, { score: 1 }] });
+});
+
+test("SportAPI can backfill a recent final and reports an authentication failure without publishing it", async () => {
+  const kickoff = "2026-12-12T17:00:00Z";
+  const time = Date.parse(kickoff);
+  const current = time + 9 * 60 * 60_000;
+  const event = { id: "lecce", league: "Serie A", sport: "soccer", time, title: "Lecce vs Sassuolo", names: ["Lecce", "Sassuolo"] };
+  const config = loadConfig({ SPORTS_DATA_PROVIDERS: "", SPORTAPI_API_KEY: "test-key" });
+  const calls = [];
+  const fetcher = async (url) => {
+    calls.push(url);
+    return Response.json({ success: true, date: "2026-12-12", data: [
+      { id: 45, kickoff_utc: kickoff, league_name: "Italian Serie A", status: "FT",
+        home_team: "Lecce", away_team: "Sassuolo", home_score: 0, away_score: 1 },
+    ] });
+  };
+  const store = memoryStore();
+  const snapshot = await refreshSports({ store, events: [event], config, now: current, fetcher });
+  expect(snapshot.events.lecce).toMatchObject({ status: "finished", participants: [{ score: 0 }, { score: 1 }] });
+  await refreshSports({ store, events: [event], config, now: current + 120_000, fetcher });
+  expect(calls).toHaveLength(1);
+
+  const rejected = await refreshSports({ store: memoryStore(), events: [event], config, now: current,
+    fetcher: () => Response.json({ success: false }, { status: 401 }) });
+  expect(rejected.sportapi).toBe("credentials_rejected");
+  expect(rejected.events).toEqual({});
+});
+
 function testConfig(quota = 20) {
   return loadConfig({
     SPORTS_DATA_PROVIDERS: "espn", SPORTS_DATA_PERMISSIONS: '{"espn":"Grant used in tests"}',

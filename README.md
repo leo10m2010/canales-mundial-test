@@ -72,7 +72,7 @@ La agenda de Mundial+ admite eventos con una señal publicada o con un canal anu
 | OpenLigaDB | Bundesliga con escudos sujetos a permiso individual | Datos ODbL con atribución visible |
 | TheSportsDB | Calendario por disciplina. Respaldo para MotoGP, boxeo, rugby y voleibol según cobertura | `SPORTSDB_PRODUCTION_KEY` y permiso de datos |
 | API-Football | Competiciones de fútbol configuradas | `API_FOOTBALL_KEY` y `SPORTS_API_FOOTBALL_LEAGUES` |
-| SportAPI | Marcadores en vivo de Serie A y Ligue 1. El plan gratuito incluye ambas ligas | `SPORTAPI_API_KEY` |
+| SportAPI | Marcadores en vivo de Serie A, Ligue 1, MLS y NBA en el plan gratuito | `SPORTAPI_API_KEY` |
 | Football-Data | Competiciones de fútbol admitidas por el plan | `FOOTBALL_DATA_API_KEY` |
 | API-Rugby y API-Volleyball | Competiciones configuradas de rugby y voleibol | Claves y mapas de ligas de cada deporte |
 
@@ -82,7 +82,7 @@ La agenda de Mundial+ admite eventos con una señal publicada o con un canal anu
 
 La tarea corre cada minuto y guarda en Netlify Blobs los marcadores, las coincidencias, los participantes y la caché de consultas. Resultados conserva los partidos de la agenda durante 24 horas desde su final confirmado o estimado. El marcador solo aparece cuando el proveedor lo publica. OpenLigaDB comprueba la fecha de cambio de la jornada durante los partidos y reutiliza los datos entre actualizaciones. La bitácora de Netlify registra coincidencias ambiguas, escudos faltantes y fallos por proveedor.
 
-Para habilitar SportAPI, crea una clave en el [panel gratuito](https://sportapi.ai/authorize) y guarda `SPORTAPI_API_KEY` en Netlify con alcance **Functions** para producción. La clave activa el proveedor y queda en el servidor. SportAPI permite mostrar sus datos en una web propia. La función agrupa las consultas por fecha cerca del horario de los partidos de Serie A y Ligue 1 que ya estén en la agenda. El plan gratuito admite hasta 1.000 consultas diarias y 7.000 por mes en UTC. [Planes](https://sportapi.ai/pricing) · [Condiciones de uso](https://sportapi.ai/terms)
+Para habilitar SportAPI, crea una clave en el [panel gratuito](https://sportapi.ai/authorize), guarda `SPORTAPI_API_KEY` en Netlify con alcance **Functions** para producción y ejecuta un nuevo despliegue. La función agrupa consultas por fecha y deporte, actualiza los partidos de Serie A, Ligue 1, MLS y NBA de la agenda y recupera los resultados recientes. El campo `sportapi` de `/.netlify/functions/sports-information` indica si a Netlify le falta la variable, el proveedor rechazó la clave o la lectura funciona. El plan gratuito admite hasta 1.000 consultas diarias y 7.000 por mes en UTC. [Planes](https://sportapi.ai/pricing) · [Condiciones de uso](https://sportapi.ai/terms)
 
 Flashscore y SofaScore quedan fuera de los adaptadores disponibles. La disponibilidad y la frecuencia del marcador dependen del deporte, los permisos y la cobertura contratada. [OpenLigaDB](https://openligadb.de/en/terms-of-use) · [TheSportsDB](https://www.thesportsdb.com/docs_terms_of_use.php) · [NHL](https://www.nhl.com/info/terms-of-service) · [API-SPORTS](https://api-sports.io/terms) · [Football-Data](https://www.football-data.org/about)
 

@@ -110,7 +110,7 @@ async function cachedQuery({ store, job, ttl, now, budget, config, catalog = fal
     const backoff = code === "quota_reached" ? error.retryAfter ?? (DAY - now % DAY)
       : Math.max(error.retryAfter || 0, code === "http_429" || (error.status >= 401 && error.status <= 403) ? 5 * MINUTE : MINUTE,
         Math.min(60, 2 ** Math.min(failures - 1, 6)) * MINUTE);
-    const record = { ...previous, failures, backoffUntil: now + backoff };
+    const record = { ...previous, failures, failureCode: code, backoffUntil: now + backoff };
     console.warn("[sports] provider_query_failed", job.provider, job.scope, code);
     await writeRecord(store, key, record);
     return record;
@@ -121,20 +121,23 @@ function plan(events, previous, config, now) {
   const jobs = new Map();
   const eventJobs = new Map();
   for (const event of events) {
-    if (!Number.isFinite(event.time) || event.time < now - 2 * MAX_HOLD || event.time > now + 2 * DAY) continue;
+    if (!Number.isFinite(event.time) || event.time < now - DAY || event.time > now + 2 * DAY) continue;
     const prior = previous[event.id];
     const final = FINISHED.has(prior?.status) && Math.abs(Date.parse(prior.startsAt) - event.time) <= 120 * MINUTE;
     if (final && now - (prior.finalizedSeenAt || prior.observedAt) > 10 * MINUTE) continue;
     const distance = Math.abs(event.time - now);
     const active = !final && (["live", "halftime"].includes(prior?.status) || event.time <= now + 15 * MINUTE);
-    const withinScoreWindow = event.time >= now - MAX_HOLD && event.time <= now + 5 * MINUTE;
-    const scopes = scopesFor(event, config).filter((job) => job.provider !== "sportapi" || withinScoreWindow);
+    const sameDayScoreWindow = event.time <= now + 5 * MINUTE;
+    const withinLiveWindow = event.time >= now - MAX_HOLD;
+    const scopes = scopesFor(event, config).filter((job) =>
+      job.provider === "sportapi" ? sameDayScoreWindow : event.time >= now - 2 * MAX_HOLD);
     eventJobs.set(event.id, scopes);
     for (const job of scopes) {
       const existing = jobs.get(job.key);
-      if (!existing) jobs.set(job.key, { ...job, active, distance });
+      const jobActive = active && (job.provider !== "sportapi" || withinLiveWindow);
+      if (!existing) jobs.set(job.key, { ...job, active: jobActive, distance });
       else {
-        existing.active ||= active;
+        existing.active ||= jobActive;
         existing.distance = Math.min(existing.distance, distance);
       }
     }
@@ -260,6 +263,7 @@ async function refreshSports({ store, events, config, now = Date.now(), deadline
   const populated = await inBatches(batch, 4, async (job) => [job.key,
     await cachedQuery({ store, job,
       ttl: job.provider === "openligadb" ? (job.active && job.distance <= 3 * 60 * MINUTE ? MINUTE : 6 * 60 * MINUTE)
+        : job.provider === "sportapi" ? (job.active ? (job.sport === "basketball" ? 2 * MINUTE : 50_000) : 60 * MINUTE)
         : job.active ? 50_000 : 9 * MINUTE, now, budget, config, allowRetry: job.active })]);
   const pendingJobs = jobs.filter((job) => !batch.includes(job)).slice(0, 32);
   const cached = await inBatches(pendingJobs, 8, async (job) => [job.key, await readRecord(store, recordKey("fixtures", job.key))]);
@@ -410,7 +414,13 @@ async function refreshSports({ store, events, config, now = Date.now(), deadline
     if (row.provider === "sportapi") row.credit = "SportAPI";
     if (row.provider === "football-data") row.credit = "Football data provided by the Football-Data.org API";
   }
-  const snapshot = { version: 1, updatedAt: now, events: published };
+  const sportApiJobs = jobs.filter((job) => job.provider === "sportapi");
+  const sportApiRecords = sportApiJobs.map((job) => data.get(job.key));
+  const sportapi = sportApiRecords.some((row) => ["http_401", "http_403"].includes(row?.failureCode))
+    ? "credentials_rejected"
+    : sportApiRecords.some((row) => row?.updatedAt && !row.failures) ? "ready"
+      : sportApiJobs.length ? "pending" : "idle";
+  const snapshot = { version: 1, updatedAt: now, events: published, sportapi };
   const retained = Object.fromEntries(Object.entries(catalog).sort(([, a], [, b]) => b.updatedAt - a.updatedAt).slice(0, 3500));
   await Promise.all([store.setJSON("catalog/v1", retained), store.setJSON("quotas/v1", budget.counts)]);
   await store.setJSON(SNAPSHOT_KEY, snapshot);
