@@ -15,6 +15,9 @@
     ["new england", "new england revolution"], ["charlotte", "charlotte fc"],
     ["as monaco", "monaco"], ["stade rennais", "rennes"], ["lille osc", "lille"],
     ["us lecce", "lecce"], ["sassuolo calcio", "sassuolo"], ["us sassuolo calcio", "sassuolo"],
+    ["club alianza lima", "alianza lima"],
+    ["universitario de deportes", "universitario"], ["club universitario de deportes", "universitario"],
+    ["chivas", "guadalajara"], ["cd guadalajara", "guadalajara"],
   ]);
   const women = /\b(?:femenin[oa]s?|femenil|women(?: s)?|ladies|damen|frauen|feminino|feminina|fem|liga f|w|wta|wnba)\b/g;
   const age = /\b(?:under|sub|u)\s*(\d{2})\b/g;
@@ -22,7 +25,8 @@
   const youth = /\b(?:juvenil(?:es)?|youth|junior(?:es)?|academy|academia)\b/g;
   const countries = { espana: "spain", inglaterra: "england", alemania: "germany", brasil: "brazil",
     francia: "france", fr: "france", italia: "italy", it: "italy", "paises bajos": "netherlands",
-    eeuu: "united states", usa: "united states" };
+    eeuu: "united states", usa: "united states", "estados unidos": "united states", "reino unido": "united kingdom",
+    escocia: "scotland", belgica: "belgium", mexico: "mexico", peru: "peru" };
 
   function fold(value) {
     return String(value ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()

@@ -20,7 +20,7 @@ exports.handler = async (event) => {
   if (!store) throw new Error("sports_storage_unavailable");
   if (!(await reserveRefresh(store, now))) return empty;
   const settings = configuration.loadConfig();
-  const [input] = await Promise.all([agenda.loadAgenda(), refreshForecasts(store, now)]);
+  const [input] = await Promise.all([agenda.loadAgenda(event), refreshForecasts(store, now)]);
   if (!input.primaryAvailable) {
     console.warn("[sports] agenda_unavailable");
     if (settings.enabled.has("sportapi")) {
@@ -32,7 +32,7 @@ exports.handler = async (event) => {
   const previous = await blobs.readRecord(store, history.HISTORY_KEY);
   const recent = history.updateHistory(previous, input.events, now);
   let snapshot;
-  if (!settings.enabled.size && !settings.curated.length) {
+  if (!settings.enabled.size && !settings.curated.length && !settings.artworkProviders.size) {
     snapshot = { version: 1, updatedAt: now, events: {} };
     await store.setJSON(service.SNAPSHOT_KEY, snapshot);
   } else {

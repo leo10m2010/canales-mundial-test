@@ -38,7 +38,7 @@ exports.handler = async (request) => {
   return {
     statusCode: 200,
     headers,
-    body: JSON.stringify({ version: 1, updatedAt: stored?.updatedAt ?? null, events,
+    body: JSON.stringify({ version: 1, updatedAt: stored?.updatedAt ?? null, events, artworkDiagnostics: stored?.artworkDiagnostics,
       sportapi: config.enabled.has("sportapi") ? stored?.sportapi || "pending" : "not_configured",
       bigballs: config.enabled.has("bigballs") ? stored?.bigballs || "pending" : "not_configured",
       results: publicResults(archive, config.enabled, Date.now()) }),

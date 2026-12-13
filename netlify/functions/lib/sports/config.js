@@ -79,10 +79,23 @@ function loadConfig(env = process.env, warn = console.warn) {
     const value = JSON.parse(env.MUNDIAL_TEAM_CATALOG || "[]");
     if (Array.isArray(value)) curated = value.slice(0, 1000);
   } catch { warn("[sports] invalid_curated_catalog"); }
-  return { enabled, curated, espnLeagues: json(env.SPORTS_ESPN_LEAGUES),
+  const imageApprovals = json(env.MUNDIAL_TEAM_BADGE_APPROVALS);
+  const artworkProviders = new Map();
+  const collections = json(env.MUNDIAL_ARTWORK_SOURCE_PERMISSIONS);
+  for (const id of ["thesportsdb", "api-football"]) {
+    const permission = collections[id];
+    if (typeof permission?.permission === "string" && permission.permission.trim() && typeof permission.credit === "string"
+      && permission.credit.trim()) imageApprovals[id + ":*"] = { ...permission, collection: true };
+    const key = (env[MODE[id].key] || (id === "thesportsdb" && env.THESPORTSDB_API_KEY) || "").trim();
+    if (key && !["123", "3"].includes(key) && typeof permissions[id] === "string" && permissions[id].trim()) {
+      artworkProviders.set(id, { key, dailyLimit: enabled.get(id)?.dailyLimit
+        || boundedNumber(limits[id], id === "api-football" ? 90 : 1200, id === "api-football" ? 90 : 5000) });
+    }
+  }
+  return { enabled, curated, artworkProviders, espnLeagues: json(env.SPORTS_ESPN_LEAGUES),
     apiFootballLeagues: json(env.SPORTS_API_FOOTBALL_LEAGUES), apiRugbyLeagues: json(env.SPORTS_API_RUGBY_LEAGUES),
     apiVolleyballLeagues: json(env.SPORTS_API_VOLLEYBALL_LEAGUES), dbLeagues: json(env.SPORTS_THE_SPORTS_DB_LEAGUES),
-    eventAliases: json(env.SPORTS_EVENT_ALIASES), imageApprovals: json(env.MUNDIAL_TEAM_BADGE_APPROVALS) };
+    eventAliases: json(env.SPORTS_EVENT_ALIASES), imageApprovals };
 }
 
 function espnRoute(event, config) {

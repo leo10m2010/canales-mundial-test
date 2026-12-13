@@ -1,4 +1,4 @@
-const { channelKey, hasChannel, parseParticipants } = require("../../../../agenda-scope");
+const { channelIdentity, hasChannel, parseParticipants } = require("../../../../agenda-scope");
 const { fold, sportKey } = require("../../../../team-identity");
 
 const leagueSports = { nhl: "hockey", nba: "basketball", wnba: "basketball", mlb: "baseball", nfl: "american football" };
@@ -46,9 +46,10 @@ function scopedAgenda({ stream, channels, futbol, feeds }, now) {
     ...list(channels?.channels).filter((channel) => channel?.active !== false && channel?.status !== "off"
       && !/(?:adulto?|xxx|playboy|venus|\+18|18\+)/i.test([channel?.name, channel?.stream, channel?.url].join(" "))
       && (channel?.stream || channel?.codigo || channel?.code || channel?.id || streamxSource(channel?.url)))
-      .map((channel) => channel.name || channel.nombre || channel.title),
-    ...supplemental.flatMap((entry) => list(entry.channels).filter((channel) => currentSource(channel, now)).map((channel) => channel.name)),
-  ].filter((name) => !/\b(?:adult|adulto|xxx|playboy|venus)\b/i.test(name || "")).map(channelKey).filter(Boolean));
+      .map((channel) => ({ name: channel.name || channel.nombre || channel.title, region: channel.country || channel.pais })),
+    ...supplemental.flatMap((entry) => list(entry.channels).filter((channel) => currentSource(channel, now))),
+  ].filter(({ name }) => !/\b(?:adult|adulto|xxx|playboy|venus)\b/i.test(name || ""))
+    .map(({ name, region }) => channelIdentity(name, region)).filter(Boolean));
   const streamEvents = list(stream?.sports).flatMap((sport) => list(sport.leagues).flatMap((league) =>
     list(league.events).filter(Boolean).map((event, index) => {
       const time = event.time || event.datetime || event.date;
@@ -60,6 +61,7 @@ function scopedAgenda({ stream, channels, futbol, feeds }, now) {
         time: startsAt(time, event.timezone || event.tz), home: str(event.homeTeam), away: str(event.awayTeam),
         externalIds: event.sportsIds, provider: "StreamX-HD", status: event.status, duration: event.duration,
         extraTime: event.extraTime, homeLogo: event.homeLogo, awayLogo: event.awayLogo,
+        teamIds: [event.idHomeTeam, event.idAwayTeam],
         scores: [event.homeScore ?? event.score?.home, event.awayScore ?? event.score?.away],
         channels: list(event.channelOptions),
         sources: list(event.servers).filter((server) => server?.active !== false && streamxSource(server?.url)),
@@ -77,23 +79,24 @@ function scopedAgenda({ stream, channels, futbol, feeds }, now) {
     league: str(event.league), country: str(event.country), time: event.time, externalIds: event.externalIds,
     names: event.home && event.away ? [event.home, event.away] : parseParticipants(event.title),
     provider: str(event.provider), status: str(event.status), duration: event.duration, extraTime: event.extraTime,
-    homeLogo: str(event.homeLogo), awayLogo: str(event.awayLogo), scores: event.scores,
+    homeLogo: str(event.homeLogo), awayLogo: str(event.awayLogo), scores: event.scores, teamIds: event.teamIds,
   }));
 }
 
-async function loadAgenda() {
+async function loadAgenda(request = {}) {
   const handlers = {
     stream: require("../../streamx-events"), channels: require("../../streamx-channels"),
     futbol: require("../../futbol-libre"), feeds: require("../../providers"),
   };
   const results = await Promise.all(Object.entries(handlers).map(async ([id, api]) => {
     try {
-      const response = await api.handler({ httpMethod: "GET" });
+      const response = await api.handler({ blobs: request.blobs, httpMethod: "GET" });
       return [id, response.statusCode === 200 ? JSON.parse(response.body) : null];
     } catch { return [id, null]; }
   }));
   const payload = Object.fromEntries(results);
-  return { events: scopedAgenda(payload, Date.now()), primaryAvailable: Boolean(payload.stream?.sports || payload.futbol?.events) };
+  return { events: scopedAgenda(payload, Date.now()), primaryAvailable: Boolean(payload.stream?.sports || payload.futbol?.events
+    || payload.feeds?.feeds?.some((feed) => feed.state === "current")) };
 }
 
 module.exports = { loadAgenda, scopedAgenda, startsAt, list, str };

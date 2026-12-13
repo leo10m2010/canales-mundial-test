@@ -472,6 +472,16 @@
   --provider-edge: var(--event-b-glow, var(--page-b-glow));
 }
 
+.mundial-provider-badge.is-la18 {
+  --provider-accent: #f6b261;
+  --provider-edge: #a96c3f;
+}
+
+.mundial-provider-badge.is-vivogol {
+  --provider-accent: #77b6e9;
+  --provider-edge: #4a7194;
+}
+
 .mundial-channel-play {
   position: absolute;
   right: 10px;
@@ -992,7 +1002,8 @@ body.has-event-detail { overflow: hidden; }
   color: var(--mundial-dim);
   font-size: .75rem;
 }
-.agenda-competition-heading h4 { font-size: .83rem; }
+.agenda-competition-heading h4 { display: flex; align-items: center; gap: 7px; font-size: .83rem; }
+.agenda-competition-logo { width: 18px; height: 18px; object-fit: contain; }
 #agendaGrid :is(.agenda-entry, .agenda-feature) {
   grid-template-rows: auto;
   margin: 0;

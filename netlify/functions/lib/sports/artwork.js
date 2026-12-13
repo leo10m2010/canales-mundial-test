@@ -16,8 +16,11 @@ function approvedImage(provider, id, value, approvals) {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.port || url.username || url.password || url.search || url.hash
       || !HOSTS[provider]?.includes(url.hostname)) return null;
-    const grant = approvals[provider + ":" + id];
-    const allowed = [grant?.url, grant?.darkUrl].includes(url.href);
+    const individual = approvals[provider + ":" + id];
+    const collection = ["thesportsdb", "api-football"].includes(provider) ? approvals[provider + ":*"] : null;
+    const grant = individual || collection;
+    const allowed = individual ? [grant.url, grant.darkUrl].includes(url.href)
+      : collection?.collection && /\.(?:png|svg|webp|jpe?g)$/i.test(url.pathname);
     if (!allowed || typeof grant.permission !== "string" || !grant.permission.trim()
       || typeof grant.credit !== "string" || !grant.credit.trim()) return null;
     return { url: url.href, credit: grant.credit.trim().slice(0, 180), provider, id };

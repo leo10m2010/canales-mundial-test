@@ -79,6 +79,41 @@ function memoryStore() {
   };
 }
 
+test("artwork-only configuration recovers team shields from TheSportsDB and API-Football", async () => {
+  const store = memoryStore();
+  const settings = loadConfig({
+    SPORTS_DATA_PROVIDERS: "", SPORTSDB_PRODUCTION_KEY: "test-data-key", API_FOOTBALL_KEY: "test-football-key",
+    SPORTS_DATA_PERMISSIONS: JSON.stringify({ thesportsdb: "test", "api-football": "test" }),
+    MUNDIAL_ARTWORK_SOURCE_PERMISSIONS: JSON.stringify({
+      thesportsdb: { permission: "test", credit: "TheSportsDB" }, "api-football": { permission: "test", credit: "API-Football" },
+    }),
+  });
+  const home = "https://r2.thesportsdb.com/images/team/porto.svg";
+  const away = "https://media.api-sports.io/football/teams/211.svg";
+  const paths = [];
+  const fetcher = async (value) => {
+    const url = new URL(value);
+    paths.push(url.pathname);
+    if (url.pathname.endsWith("lookupteam.php")) return Response.json({ teams: [{
+      idTeam: "30", strTeam: "FC Porto", strSport: "Soccer", strCountry: "Portugal", strBadge: home,
+    }] });
+    if (url.pathname.endsWith("searchteams.php")) return Response.json({ teams: null });
+    if (url.pathname === "/teams") return Response.json({ response: [{ team: {
+      id: 211, name: "Benfica", country: "Portugal", logo: away,
+    } }] });
+    return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><circle cx="64" cy="64" r="60"/></svg>',
+      { headers: { "content-type": "image/svg+xml" } });
+  };
+  const input = { id: "portugal", title: "Porto vs Benfica", names: ["Porto", "Benfica"],
+    sport: "soccer", country: "Portugal", league: "Primeira Liga", time: now, teamIds: ["30", ""] };
+  const refresh = () => refreshSports({ store, events: [input], config: settings, now, fetcher, deadline: Date.now() + 10_000 });
+  const result = await refresh();
+  expect(result.events.portugal.participants.map(({ images }) => images.map(({ url }) => url))).toEqual([[home], [away]]);
+  expect(paths.filter((path) => path === "/teams")).toHaveLength(1);
+  await refresh();
+  expect(paths).toHaveLength(5);
+});
+
 test("forecast feeds join existing games and keep predicted scores separate from results", async () => {
   const time = Date.parse("2026-12-13T19:00:00Z");
   const startsAt = new Date(time).toISOString();

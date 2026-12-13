@@ -1,8 +1,8 @@
 const { createHash } = require("node:crypto");
-const { fold, selectTeam } = require("../../../../team-identity");
+const { fold, identity, selectTeam, sameTeam } = require("../../../../team-identity");
 const { readRecord, writeRecord } = require("../persistent-cache");
 const { match, catalogKey, MINUTE } = require("./model");
-const { adapters, findSportsDbParticipants } = require("./adapters");
+const { adapters, findSportsDbParticipants, findApiFootballTeams } = require("./adapters");
 const { scopesFor, sportsDay } = require("./config");
 const { approvedImage, validateImage, readBytes } = require("./artwork");
 const { footballAnalysisJobs, assembleFootballAnalysis } = require("./analysis");
@@ -52,7 +52,7 @@ function requestBudget(config, now, previous, fetcher, deadline) {
     if (!remaining || Date.now() >= deadline) throw new Error("request_budget");
     if (blocked[provider] > now) throw new Error("provider_backoff");
     const count = used[provider] || 0;
-    const { dailyLimit = 100, monthlyLimit } = config.enabled.get(provider) || {};
+    const { dailyLimit = 100, monthlyLimit } = config.enabled.get(provider) || config.artworkProviders?.get(provider) || {};
     if (count >= dailyLimit) throw new Error("quota_reached");
     if (monthlyLimit) {
       const monthlyCount = monthlyUsed[provider] || 0;
@@ -243,7 +243,7 @@ function sportsResult(event, data, jobs, teamRefs, stats, now) {
 }
 
 function existingArtwork(participant, config, now) {
-  return (participant?.images || []).filter((image) => now - image.validatedAt <= 7 * DAY
+  return (participant?.images || []).filter((image) => now - image.validatedAt <= 30 * DAY
     && approvedImage(image.provider, image.id, image.url, config.imageApprovals));
 }
 
@@ -261,31 +261,53 @@ function addImageTask(tasks, record, config, provider, id, urls) {
   return queued;
 }
 
-async function searchTeamArtwork(queries, tasks, config, budget, now) {
-  const provider = "thesportsdb";
-  const settings = config.enabled.get(provider);
-  if (!settings || !Object.keys(config.imageApprovals).some((key) => key.startsWith(provider + ":"))) return;
-  const batch = [...queries.values()].filter(({ record }) => !(record.searchedAt > now - DAY)).slice(0, 3);
+async function searchTeamArtwork(queries, tasks, config, budget, now, store) {
+  const providers = [
+    { id: "thesportsdb", find: findSportsDbParticipants },
+    { id: "api-football", find: findApiFootballTeams },
+  ].filter(({ id }) => (config.artworkProviders?.has(id) || config.enabled.has(id))
+    && Object.keys(config.imageApprovals).some((key) => key.startsWith(id + ":")));
+  if (!providers.length) return 0;
+  let errors = 0;
+  const batch = [...queries.values()].filter(({ record }) => !(record.searchedAt > now - DAY)).slice(0, 2);
   await inBatches(batch, 2, async ({ record, query }) => {
-    try {
-      const teams = await findSportsDbParticipants(query, (url) => budget.get(provider, url), settings.key);
-      const team = selectTeam(query, teams).team;
-      record.searchedAt = now;
-      if (!team) return;
-      record.ids[provider] = team.id;
-      record.name ||= team.name;
-      record.country ||= team.country;
-      record.abbreviation ||= team.abbreviation;
-      record.source ||= provider;
-      record.kind ||= team.kind;
-      if (team.kind !== "team") record.affiliation ||= team.competition;
-      addImageTask(tasks, record, config, provider, team.id, team.images);
-    } catch (error) {
-      if (["request_budget", "provider_backoff"].includes(error.message)) return;
-      record.searchedAt = now - DAY + 10 * MINUTE;
-      console.warn("[sports] team_lookup_failed", provider, error.status || "upstream_error");
+    let failed = false;
+    for (const { id: provider, find } of providers) {
+      if (provider === "api-football" && (query.sport !== "soccer" || !query.country
+        || identity(query.name, query.competition).division !== "||")) continue;
+      const settings = config.artworkProviders?.get(provider) || config.enabled.get(provider);
+      const byId = provider === "thesportsdb" ? query.sportsDbId : "";
+      const request = byId ? { ...query, id: byId } : query;
+      try {
+        const teams = await find(request, (url, headers) => budget.get(provider, url, headers), settings.key);
+        const selection = selectTeam(request, teams.filter((team) => !byId || sameTeam(query, team)));
+        const team = selection.team;
+        if (!team) continue;
+        record.ids[provider] = team.id;
+        record.name ||= team.name;
+        record.country ||= team.country;
+        record.abbreviation ||= team.abbreviation;
+        record.source ||= provider;
+        record.kind ||= team.kind;
+        record.validation = "matched";
+        if (team.kind !== "team") record.affiliation ||= team.competition;
+        const available = [];
+        for (const url of team.images) {
+          if (!approvedImage(provider, team.id, url, config.imageApprovals)) continue;
+          const previousFailure = await readRecord(store, recordKey("image-failure", provider + "/" + url));
+          if (!(previousFailure?.until > now)) available.push(url);
+        }
+        if (addImageTask(tasks, record, config, provider, team.id, available)) break;
+      } catch (error) {
+        if (error.message === "request_budget") return;
+        failed = true;
+        errors++;
+        console.warn("[sports] team_lookup_failed", provider, error.status || "upstream_error");
+      }
     }
+    record.searchedAt = failed ? now - DAY + 10 * MINUTE : now;
   });
+  return errors;
 }
 
 async function loadAnalysisCatalog({ store, now, budget, config, data }) {
@@ -424,7 +446,9 @@ async function refreshSports({ store, events, config, now = Date.now(), deadline
       const localName = event.names[index] || participant.name;
       const key = recordKey("participant", catalogKey(event.sport, localName, event.league, event.country));
       const individual = ["tennis", "mma", "boxing", "f1", "motogp"].includes(event.sport);
-      const query = { name: localName, sport: event.sport, competition: event.league, country: individual ? "" : event.country };
+      const id = String(event.teamIds?.[index] || "");
+      const query = { name: localName, sport: event.sport, competition: event.league, country: individual ? "" : event.country,
+        sportsDbId: !individual && /^\d{1,15}$/.test(id) ? id : "" };
       const previousTeam = catalog[key];
       const record = { internalId: key.split("/")[1], name: participant.name, sport: event.sport, competition: row.competition,
         country: row.country, kind: participant.kind || previousTeam?.kind, abbreviation: participant.abbreviation || previousTeam?.abbreviation,
@@ -462,7 +486,7 @@ async function refreshSports({ store, events, config, now = Date.now(), deadline
       participant.images = record.images;
     });
   }
-  await searchTeamArtwork(fallbackTeams, checkArtwork, config, budget, now);
+  const artworkDiagnostics = { apiErrors: await searchTeamArtwork(fallbackTeams, checkArtwork, config, budget, now, store), imageErrors: 0 };
   await inBatches([...checkArtwork.values()].slice(0, 8), 3, async ({ image, records }) => {
     const failureKey = recordKey("image-failure", image.provider + "/" + image.url);
     const failure = await readRecord(store, failureKey);
@@ -473,7 +497,11 @@ async function refreshSports({ store, events, config, now = Date.now(), deadline
     } catch (error) {
       if (error.message === "request_budget" || error.message === "provider_backoff") return;
       const quota = error.message === "quota_reached";
-      if (!quota) await writeRecord(store, failureKey, { until: now + 60 * MINUTE });
+      if (!quota) {
+        artworkDiagnostics.imageErrors++;
+        await writeRecord(store, failureKey, { until: now + 60 * MINUTE });
+        for (const record of records) record.searchedAt = undefined;
+      }
       console.warn("[sports] artwork_unavailable", image.provider, image.id, quota ? "quota" : "invalid_or_inaccessible");
     }
   });
@@ -544,7 +572,7 @@ async function refreshSports({ store, events, config, now = Date.now(), deadline
   }
   const sportsApiState = Object.fromEntries([...SCORE_FEEDS].map((provider) => [provider,
     scoreFeedState(jobs.filter((job) => job.provider === provider && data.has(job.key)).map((job) => data.get(job.key)))]));
-  const snapshot = { version: 1, updatedAt: now, events: preserveAgenda ? lastEvents : published,
+  const snapshot = { version: 1, updatedAt: now, events: preserveAgenda ? lastEvents : published, artworkDiagnostics,
     ...(preserveAgenda && previous ? { sportapi: previous.sportapi, bigballs: previous.bigballs } : sportsApiState),
     ...(includeAnalysisCatalog && { analysisCatalog: calendar.map(({ row }) => row) }) };
   const retained = Object.fromEntries(Object.entries(catalog).sort(([, a], [, b]) => b.updatedAt - a.updatedAt).slice(0, 3500));

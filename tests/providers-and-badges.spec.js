@@ -30,6 +30,8 @@ test("configured feeds withhold denied, unknown, and expired sources and keep me
   const originalFetch = global.fetch;
   const originalNow = Date.now;
   const env = process.env.MUNDIAL_PROVIDERS;
+  const switchValues = [process.env.LA18_ENABLED, process.env.VIVOGOL_ENABLED];
+  process.env.LA18_ENABLED = process.env.VIVOGOL_ENABLED = "false";
   const requests = [];
   let now = originalNow();
   let failing = false;
@@ -77,6 +79,10 @@ test("configured feeds withhold denied, unknown, and expired sources and keep me
     Date.now = originalNow;
     if (env === undefined) delete process.env.MUNDIAL_PROVIDERS;
     else process.env.MUNDIAL_PROVIDERS = env;
+    ["LA18_ENABLED", "VIVOGOL_ENABLED"].forEach((key, index) => {
+      if (switchValues[index] === undefined) delete process.env[key];
+      else process.env[key] = switchValues[index];
+    });
     delete require.cache[path];
   }
 });

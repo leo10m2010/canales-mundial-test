@@ -290,13 +290,25 @@ async function findSportsDbParticipants(query, get, key) {
       }];
     });
   }
-  const data = await get(base + "searchteams.php?t=" + name);
+    const data = await get(query.id ? base + "lookupteam.php?id=" + encodeURIComponent(query.id) : base + "searchteams.php?t=" + name);
   if (data?.teams === null) return [];
   return requireList(data?.teams).map((team) => ({
     id: str(team.idTeam), name: str(team.strTeam), sport: team.strSport, country: team.strCountry,
     competition: team.strLeague, aliases: str(team.strTeamAlternate).split(/[,;|]/).map(str).filter(Boolean),
     images: [team.strBadge, team.strTeamBadge].filter(Boolean), abbreviation: team.strTeamShort, kind: "team",
   })).filter((team) => team.id && team.name && team.sport);
+}
+
+async function findApiFootballTeams(query, get, key) {
+  const url = new URL("https://v3.football.api-sports.io/teams");
+  url.searchParams.set("search", query.name);
+  if (query.country) url.searchParams.set("country", query.country);
+  const payload = await get(url.href, { "x-apisports-key": key });
+  if (Object.keys(payload?.errors || {}).length) throw new Error("api_football_error");
+  return requireList(payload?.response).map(({ team }) => ({
+    id: str(team?.id), name: str(team?.name), country: str(team?.country), sport: "soccer",
+    images: [team?.logo].filter(Boolean), kind: "team",
+  })).filter((team) => team.id && team.name);
 }
 
 function adapter(request, normalize, catalogRequest, normalizeCatalog) {
@@ -400,4 +412,4 @@ adapters.openligadb.refreshMatchday = async (job, get, previous, now) => {
   return { value: [...previous.value.filter((row) => row.matchday !== closest.matchday), ...rows], group, changedAt };
 };
 
-module.exports = { adapters, statusFor, displayPeriod, espnArtwork, findSportsDbParticipants };
+module.exports = { adapters, statusFor, displayPeriod, espnArtwork, findSportsDbParticipants, findApiFootballTeams };

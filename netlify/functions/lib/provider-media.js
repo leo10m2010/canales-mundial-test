@@ -1,4 +1,6 @@
 const DEFAULT_SITE = "https://mundialplus.netlify.app";
+const { fetchPublic } = require("./public-fetch");
+const { recordHost } = require("./provider-domains");
 const checked = new Map();
 
 function publicHttps(value, base) {
@@ -16,6 +18,7 @@ function publicHttps(value, base) {
 function describeMedia(url, allowedHosts, inventory) {
   if (!url) return false;
   inventory.identified++;
+  recordHost(inventory.hosts, url.hostname);
   if (allowedHosts.has(url.hostname)) return true;
   if (inventory.pending.size < 40) inventory.pending.add(url.hostname);
   return false;
@@ -39,9 +42,9 @@ async function checkAvailability(source) {
   const promise = (async () => {
     try {
       const options = { redirect: "error", signal: AbortSignal.timeout(2200) };
-      let response = await fetch(key, { ...options, method: "HEAD" });
+      let response = await fetchPublic(key, { ...options, method: "HEAD" });
       if (response.status === 405 || response.status === 501) {
-        response = await fetch(key, options);
+        response = await fetchPublic(key, options);
         if (response.body) await response.body.cancel();
       }
       if (!response.ok) return false;

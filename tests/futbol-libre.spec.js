@@ -5,6 +5,9 @@ test("Fútbol Libre uses structured metadata, falls back to the mirror and serve
   delete require.cache[path];
   const { handler } = require(path);
   const originalFetch = global.fetch;
+  const originalNow = Date.now;
+  let now = originalNow();
+  Date.now = () => now;
   const calls = [];
   const request = { httpMethod: "GET" };
   let unavailable = false;
@@ -50,12 +53,12 @@ test("Fútbol Libre uses structured metadata, falls back to the mirror and serve
     const [first, concurrent] = await Promise.all([handler(request), handler(request)]);
     expect(first.statusCode).toBe(200);
     expect(concurrent.body).toBe(first.body);
-    expect(JSON.parse(first.body)).toEqual({
-      events: [{
+    expect(JSON.parse(first.body)).toMatchObject({
+      events: [expect.objectContaining({
         id: "13", title: "Local vs Visitante", league: "Liga", sport: "futbol", startsAt: "2026-12-09T20:00:00.000Z",
         featured: true, image: "https://img.agenda18.com/uploads/liga.webp",
         channelOptions: [{ id: "4", name: "ESPN 2", language: "Español" }],
-      }],
+      })],
       eventsUpdatedAt: expect.any(Number),
       channels: [{ id: "espn-1", name: "ESPN", logo: "https://img.agenda18.com/uploads/espn.webp" }],
       diagnostics: { events: "current", channels: "current" },
@@ -66,12 +69,15 @@ test("Fútbol Libre uses structured metadata, falls back to the mirror and serve
     expect(calls).toHaveLength(3);
 
     unavailable = true;
+    now += 15_000;
     const stale = await handler({ ...request, queryStringParameters: { refresh: "1" } });
-    expect(JSON.parse(stale.body)).toEqual({ ...JSON.parse(first.body), diagnostics: { events: "stale", channels: "stale" } });
+    expect(JSON.parse(stale.body)).toMatchObject({ events: JSON.parse(first.body).events, channels: JSON.parse(first.body).channels,
+      diagnostics: { events: "stale", channels: "stale" } });
     expect(stale.headers["cache-control"]).toBe("no-store");
     expect(calls).toHaveLength(6);
   } finally {
     global.fetch = originalFetch;
+    Date.now = originalNow;
     delete require.cache[path];
   }
 });
@@ -160,7 +166,9 @@ test("validates and decodes Fútbol Libre embeds during agenda refresh", async (
 
     process.env.FUTBOL_LIBRE_EMBED_HOSTS = "PLAYER.EXAMPLE, futbollibreshoy.pe";
     now += 59_999;
-    expect((await handler(request)).body).toBe(first.body);
+    const cached = JSON.parse((await handler(request)).body);
+    expect(cached.events).toEqual(JSON.parse(first.body).events);
+    expect(cached.eventsUpdatedAt).toBe(JSON.parse(first.body).eventsUpdatedAt);
 
     now++;
     const refreshed = await handler(request);
@@ -334,7 +342,7 @@ test("unifies metadata and keeps playback inside the existing provider", async (
   await expect(catalog.locator(".mundial-channel")).toHaveCount(2);
   await channelProviderFilters.getByRole("button", { name: "Todos los proveedores" }).click();
   const sharedChannel = catalog.getByRole("button", { name: /DSports Plus/ });
-  await expect(sharedChannel.locator(".mundial-provider-badge")).toHaveText("StreamX-HD");
+  await expect(sharedChannel.locator(".mundial-provider-badge")).toHaveText(["StreamX-HD", "Fútbol Libre"]);
   await expect(sharedChannel.getByText("2 señales")).toBeVisible();
   await expect(sharedChannel.locator("img")).toHaveAttribute("src", /\/icon\.svg$/);
   const catalogOnly = catalog.getByRole("article").filter({ hasText: "Canal local" });
@@ -428,7 +436,7 @@ test("switches between approved providers for the same channel and match", async
   await nav.getByRole("button", { name: "Agenda" }).click();
   const cards = page.locator("#agendaGrid .event-card");
   await expect(cards).toHaveCount(1);
-  expect(await page.evaluate(() => mergeFutbolLibreEvents()[0].providerIds)).toEqual({
+  expect(await page.evaluate(() => mergeProviderEvents()[0].providerIds)).toEqual({
     "StreamX-HD": ["match"], "Fútbol Libre": ["match-fl"],
   });
   await cards.getByRole("button", { name: "Liverpool vs Porto" }).click();

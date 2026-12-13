@@ -1,4 +1,6 @@
 const { publicHttps, describeMedia } = require("./provider-media");
+const { policy } = require("./provider-domains");
+const { fold } = require("../../../team-identity");
 
 const SITES = ["https://futbollibreshoy.pe/", "https://futbollibreya.pe/"];
 const SITE_HOSTS = new Set(SITES.map((site) => new URL(site).hostname));
@@ -55,7 +57,9 @@ function decodeBase64Url(value) {
 }
 
 function getAuthorizedEmbedHosts() {
-  return new Set((process.env.FUTBOL_LIBRE_EMBED_HOSTS || "").toLowerCase().split(/[\s,]+/).filter(Boolean));
+  const { rejected } = policy("futbol-libre");
+  return new Set((process.env.FUTBOL_LIBRE_EMBED_HOSTS || "").toLowerCase().split(/[\s,]+/)
+    .filter((host) => publicHttps("https://" + host)?.hostname === host && !rejected.has(host)));
 }
 
 function normalizeEmbed(value, authorizedHosts, inventory, expiresAt) {
@@ -127,14 +131,22 @@ function normalizeAgenda(payload, inventory) {
     const title = separator < 0 ? description : description.slice(separator + 2);
     const region = data.country?.data?.attributes;
     if (!title) continue;
+    const league = separator < 0 ? text(region?.name) : description.slice(0, separator);
+    const regionName = fold(region?.name);
+    const artwork = publicImageUrl(region?.image?.data?.attributes?.url);
+    const country = /^(?:peru|argentina|portugal|chile|brasil|colombia|mexico|espana|francia|italia|inglaterra|alemania|uruguay|ecuador|paraguay|venezuela|bolivia|usa|estados unidos)$/
+      .test(regionName) ? text(region?.name) : "";
     events.set(String(id), {
       id: String(id),
       title,
-      league: separator < 0 ? text(region?.name) : description.slice(0, separator),
+      league,
+      country,
       sport: text(data.deportes),
       startsAt,
       featured: data.destacado === true,
-      image: publicImageUrl(region?.image?.data?.attributes?.url),
+      image: artwork,
+      leagueLogo: !country && regionName === fold(league) ? artwork : "",
+      countryFlag: country ? artwork : "",
       channelOptions: normalizeChannelOptions(data.embeds?.data, authorizedHosts, inventory),
     });
   }
@@ -242,4 +254,4 @@ async function fetchCatalog(inventory) {
   throw new Error("futbol_libre_catalog_unavailable");
 }
 
-module.exports = { fetchAgenda, fetchCatalog };
+module.exports = { fetchAgenda, fetchCatalog, AGENDA_URL, SITES, getAuthorizedEmbedHosts };
