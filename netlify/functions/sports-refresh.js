@@ -3,6 +3,7 @@ const agenda = require("./lib/sports/agenda");
 const configuration = require("./lib/sports/config");
 const service = require("./lib/sports/service");
 const history = require("./lib/sports/history");
+const { refreshForecasts } = require("./lib/sports/forecasts");
 
 async function reserveRefresh(store, now) {
   const key = "refresh-lease";
@@ -19,7 +20,7 @@ exports.handler = async (event) => {
   if (!store) throw new Error("sports_storage_unavailable");
   if (!(await reserveRefresh(store, now))) return empty;
   const settings = configuration.loadConfig();
-  const input = await agenda.loadAgenda();
+  const [input] = await Promise.all([agenda.loadAgenda(), refreshForecasts(store, now)]);
   if (!input.primaryAvailable) {
     console.warn("[sports] agenda_unavailable");
     if (settings.enabled.has("sportapi")) {

@@ -119,8 +119,11 @@ test("lists matches without a signal in Análisis and opens an agenda report fro
     }] }] } });
     if (path.endsWith("/sports-information")) {
       if (searchParams.get("catalog") === "analysis") return route.fulfill({ json: { version: 1, events: [
-        { id: "11", league: "Serie A", startsAt: instant, status: "live", participants: [{ name: "Lecce", score: 1 }, { name: "Sassuolo", score: 0 }] },
+        { id: "11", league: "Serie A", startsAt: instant, status: "live", participants: [{ name: "Lecce", score: 1 }, { name: "Sassuolo", score: 0 }],
+          forecasts: [{ provider: "gambeta", win: [50, 24], draw: 26 }] },
         { id: "91", league: "Premier League", startsAt: instant, status: "scheduled", participants: [{ name: "Arsenal" }, { name: "Fulham" }] },
+        { id: "zcode:NBA-12", provider: "zcode", sport: "basketball", league: "NBA", startsAt: instant,
+          participants: [{ name: "Boston Celtics" }, { name: "LA Lakers" }], forecasts: [{ provider: "zcode", projected: [101, 99] }] },
       ] } });
       return route.fulfill({ json: { version: 1, updatedAt: Date.now(), events: { report: record("report"), external: record("external") } } });
     }
@@ -131,7 +134,12 @@ test("lists matches without a signal in Análisis and opens an agenda report fro
   await analysisMenu.click();
   await expect(analysisMenu).toHaveAttribute("aria-current", "page");
   const list = page.locator("#analysisMatches");
-  await expect(list.locator("details")).toHaveCount(2);
+  await expect(list.locator("details")).toHaveCount(3);
+  const zcode = list.locator('details[data-event-id="analysis:zcode:NBA-12"]');
+  await zcode.locator("summary").click();
+  await expect(zcode.locator("summary")).not.toContainText("101 – 99");
+  await expect(zcode.getByRole("heading", { name: "Estimación · ZCode" })).toBeVisible();
+  await expect(zcode.getByText("101 – 99")).toBeVisible();
   const external = list.locator('details[data-event-id="analysis:sportapi:91"]');
   await expect(external.locator("summary")).toContainText("Arsenal vs Fulham");
   const search = page.getByRole("searchbox", { name: "Busca partidos de análisis" });
@@ -148,6 +156,7 @@ test("lists matches without a signal in Análisis and opens an agenda report fro
     await summary.click();
   }
   await expect(report.getByRole("row", { name: "5 Remates 0" })).toBeVisible();
+  await expect(report.getByRole("heading", { name: "Estimación · Gambeta AI" })).toBeVisible();
   await expect(report.getByText("Lecce 0 – 0 Sassuolo")).toBeVisible();
   await expect(report.getByRole("heading", { name: "Forma reciente en liga" })).toBeVisible();
   await expect(report.locator(".match-analysis-form li")).toHaveCount(3);

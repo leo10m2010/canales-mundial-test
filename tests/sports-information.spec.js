@@ -5,6 +5,7 @@ const { loadConfig } = require("../netlify/functions/lib/sports/config");
 const { refreshSports } = require("../netlify/functions/lib/sports/service");
 const { adapters, findSportsDbParticipants, statusFor } = require("../netlify/functions/lib/sports/adapters");
 const { updateHistory, recordFinals, publicResults } = require("../netlify/functions/lib/sports/history");
+const { refreshForecasts, readForecasts, mergeForecasts } = require("../netlify/functions/lib/sports/forecasts");
 
 const stream = "https://streamxhd1.com/live1.php?stream=";
 const instant = "2026-12-10T23:30:00Z";
@@ -77,6 +78,36 @@ function memoryStore() {
     setJSON: async (key, value) => { store.set(key, structuredClone(value)); },
   };
 }
+
+test("forecast feeds join existing games and keep predicted scores separate from results", async () => {
+  const time = Date.parse("2026-12-13T19:00:00Z");
+  const startsAt = new Date(time).toISOString();
+  const store = memoryStore();
+  const pick = { id: "reversed", _apfFixtureId: 320, sport: "futbol", home: "Chelsea", away: "Arsenal",
+    commenceTs: time, league: "Premier League", probH: 30, probD: 25, probA: 45, _xgH: 1.1, _xgA: 1.8 };
+  const fetcher = async (url) => url.includes("gambeta.ai") ? Response.json({ picks: [pick,
+    { ...pick, id: "prop", _mkt: "handicap", probH: 0, probD: 0, probA: 0 },
+  ] }) : Response.json({ ok: true, sports: { NBA: [{
+    gid: "NBA-12", kick: time / 1000, teams: [{ name: "LA Lakers" }, { name: "Boston Celtics" }],
+    ml: [51, 49], score: [104, 99],
+  }] } });
+  await refreshForecasts(store, time, fetcher);
+  const fixtures = mergeForecasts([{ id: "999", startsAt, league: "Premier League", status: "live",
+    participants: [{ name: "Arsenal", score: 0 }, { name: "Chelsea", score: 0 }] }], await readForecasts(store, time));
+  expect(fixtures).toHaveLength(2);
+  expect(fixtures[0].participants.map((team) => team.score)).toEqual([0, 0]);
+  expect(fixtures[0].forecasts).toEqual([{ provider: "gambeta", id: "320", win: [45, 30], draw: 25, xg: [1.8, 1.1] }]);
+  expect(fixtures[1]).toMatchObject({ id: "zcode:NBA-12", forecasts: [{ projected: [104, 99] }],
+    participants: [{ name: "LA Lakers" }, { name: "Boston Celtics" }] });
+  expect(fixtures[1].participants.some((team) => "score" in team)).toBe(false);
+  let retries = 0;
+  const failing = async () => { retries++; return new Response(null, { status: 503 }); };
+  await refreshForecasts(store, time + 60_000, failing);
+  expect(retries).toBe(0);
+  await refreshForecasts(store, time + 16 * 60_000, failing);
+  expect(retries).toBe(2);
+  expect(await readForecasts(store, time + 16 * 60_000)).toHaveLength(3);
+});
 
 test("SportAPI analysis is cached, stays scoped to the agenda and follows the displayed team order", async () => {
   const kickoff = "2026-12-12T17:00:00Z";

@@ -3,13 +3,15 @@ const service = require("./lib/sports/service");
 const configuration = require("./lib/sports/config");
 const artwork = require("./lib/sports/artwork");
 const { HISTORY_KEY, publicResults } = require("./lib/sports/history");
+const { readForecasts, mergeForecasts } = require("./lib/sports/forecasts");
 
 exports.handler = async (request) => {
   if (request.httpMethod !== "GET") return { statusCode: 405, headers: { Allow: "GET" }, body: "" };
   const store = blobs.openStore(request, service.STORAGE_NAME);
   const catalogRequested = request.queryStringParameters?.catalog === "analysis";
-  const [stored, archive] = await Promise.all([
+  const [stored, archive, forecasts] = await Promise.all([
     blobs.readRecord(store, service.SNAPSHOT_KEY), catalogRequested ? null : blobs.readRecord(store, HISTORY_KEY),
+    catalogRequested ? readForecasts(store) : null,
   ]);
   const config = configuration.loadConfig(process.env, () => {});
   const headers = {
@@ -19,8 +21,9 @@ exports.handler = async (request) => {
     "Netlify-Vary": "query=catalog",
   };
   if (catalogRequested) {
+    const calendar = config.enabled.has("sportapi") && Array.isArray(stored?.analysisCatalog) ? stored.analysisCatalog : [];
     return { statusCode: 200, headers, body: JSON.stringify({ version: 1,
-      events: config.enabled.has("sportapi") ? stored?.analysisCatalog || [] : [] }) };
+      events: mergeForecasts(calendar, forecasts) }) };
   }
   const events = Object.fromEntries(Object.entries(stored?.events || {}).flatMap(([id, event]) => {
     if (!Array.isArray(event?.participants) || (event.provider !== "catalog" && !config.enabled.has(event.provider))) return [];

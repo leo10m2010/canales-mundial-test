@@ -5391,6 +5391,8 @@ const FOOTBALL_STAT_LABELS = {
 const matchAnalysisDateFormat = new Intl.DateTimeFormat("es-PE", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
 const analysisKickoffDate = new Intl.DateTimeFormat("es-PE", { timeZone: PERU_TIME_ZONE, weekday: "short", day: "numeric", month: "short" });
 const MATCH_FORM = { W: ["G", "Victoria"], D: ["E", "Empate"], L: ["P", "Derrota"] };
+const FORECAST_SOURCES = { gambeta: "Gambeta AI", zcode: "ZCode" };
+const expectedGoalsFormat = new Intl.NumberFormat("es-PE", { maximumFractionDigits: 2 });
 
 function hasMatchAnalysis(event) {
   const analysis = event.sports?.analysis;
@@ -5403,12 +5405,39 @@ function normalizeAnalysisCatalogEvent(row) {
   const parsedDate = new Date(row.startsAt || "");
   const [homeTeam, awayTeam] = row.participants.map((participant) => cleanText(participant?.name));
   if (!homeTeam || !awayTeam || !Number.isFinite(parsedDate.getTime())) return [];
-  const event = { id: "analysis:sportapi:" + row.id, externalId: row.id, homeTeam, awayTeam, hasTeams: true, parsedDate,
-    title: `${homeTeam} vs ${awayTeam}`, sportKey: "soccer", leagueName: cleanText(row.league), metadataOnly: true,
+  const provider = row.provider || "sportapi";
+  const event = { id: "analysis:" + (provider === "sportapi" ? "sportapi:" : "") + row.id,
+    externalId: row.id, analysisProvider: provider, forecasts: Array.isArray(row.forecasts) ? row.forecasts : [],
+    homeTeam, awayTeam, hasTeams: true, parsedDate, title: `${homeTeam} vs ${awayTeam}`,
+    sportKey: row.sport || "soccer", leagueName: cleanText(row.league), metadataOnly: true,
     sports: { status: row.status, clock: row.clock, stale: row.stale, participants: row.participants, analysis: row.analysis } };
   event.statusInfo = row.status ? getAgendaStatus(event)
-    : { key: "scheduled", label: "ESTADO POR CONFIRMAR" };
+    : parsedDate.getTime() > Date.now() ? { key: "upcoming", label: "PROGRAMADO" }
+      : { key: "scheduled", label: "ESTADO POR CONFIRMAR" };
   return [event];
+}
+
+function appendMatchForecasts(details, event) {
+  for (const estimate of event.forecasts || []) {
+    const source = FORECAST_SOURCES[estimate.provider];
+    if (!source) continue;
+    const metrics = createElement("dl", "match-forecast-metrics");
+    const append = (name, value) => metrics.append(createElement("dt", "", name), createElement("dd", "", value));
+    if (estimate.win?.length === 2) {
+      append(event.homeTeam, estimate.win[0] + "%");
+      if (Number.isFinite(estimate.draw)) append("Empate", estimate.draw + "%");
+      append(event.awayTeam, estimate.win[1] + "%");
+    }
+    if (estimate.projected?.length === 2) {
+      append("Marcador estimado", estimate.projected.join(" – "));
+    }
+    if (estimate.xg?.length === 2) {
+      append("Goles esperados por equipo", estimate.xg.map((value) => expectedGoalsFormat.format(value)).join(" – "));
+    } else if (Number.isFinite(estimate.totalXg)) {
+      append("Goles esperados en total", expectedGoalsFormat.format(estimate.totalXg));
+    }
+    if (metrics.childElementCount) details.append(createElement("h3", "", "Estimación · " + source), metrics);
+  }
 }
 
 function createEventAnalysis(event, expanded) {
@@ -5435,9 +5464,10 @@ function createEventAnalysis(event, expanded) {
   const scores = getAgendaScorePair(event);
   const date = event.sportsDate || event.parsedDate;
   const kickoff = date ? `${analysisKickoffDate.format(date)}, ${formatPeruTime(date)}` : "";
+  const sources = [...new Set((event.forecasts || []).map(({ provider }) => FORECAST_SOURCES[provider]).filter(Boolean))];
   copy.append(createElement("strong", "", getEventDisplayCopy(event).title),
     createElement("small", "", [event.leagueName, kickoff, event.statusInfo?.label, event.sports?.stale && "Último dato disponible",
-      ["live", "finished"].includes(event.statusInfo?.key) && !scores.includes("-") && scores.join(" – ")].filter(Boolean).join(" · ")));
+      ["live", "finished"].includes(event.statusInfo?.key) && !scores.includes("-") && scores.join(" – "), ...sources].filter(Boolean).join(" · ")));
   summary.append(copy);
   details.open = expanded;
   details.append(summary);
@@ -5502,14 +5532,32 @@ function createEventAnalysis(event, expanded) {
       details.append(row);
     }
   }
-  if (!hasData) details.append(createElement("p", "match-analysis-note", "Estadísticas aún no disponibles para este partido."));
-  const source = createElement("a", "mundial-provider-note", hasData ? "Fuente del análisis · SportAPI" : "Datos del partido · SportAPI");
-  source.href = SPORTS_CREDIT_LINKS.sportapi;
-  source.target = "_blank";
-  source.rel = "noopener noreferrer";
-  source.dataset.tvFocusKey = "analysis-credit:" + event.id;
-  details.append(source);
+  if (hasData || !event.analysisProvider || event.analysisProvider === "sportapi") {
+    if (!hasData && !sources.length) details.append(createElement("p", "match-analysis-note", "Estadísticas aún no disponibles para este partido."));
+    const source = createElement("a", "mundial-provider-note", hasData ? "Fuente del análisis · SportAPI" : "Datos del partido · SportAPI");
+    source.href = SPORTS_CREDIT_LINKS.sportapi;
+    source.target = "_blank";
+    source.rel = "noopener noreferrer";
+    source.dataset.tvFocusKey = "analysis-credit:" + event.id;
+    details.append(source);
+  }
+  const count = details.childElementCount;
+  appendMatchForecasts(details, event);
+  if (sources.length && details.childElementCount === count && !hasData) {
+    details.append(createElement("p", "match-analysis-note", "Estimación disponible en el sitio del proveedor."));
+  }
   return details;
+}
+
+function forecastsForAgendaEvent(event, item) {
+  const same = (a, b) => MundialTeamIdentity.sameTeam({ name: a }, { name: b });
+  if (same(event.homeTeam, item.homeTeam) && same(event.awayTeam, item.awayTeam)) return item.forecasts;
+  if (!same(event.homeTeam, item.awayTeam) || !same(event.awayTeam, item.homeTeam)) return [];
+  return item.forecasts.map((estimate) => ({ ...estimate,
+    win: estimate.win && [...estimate.win].reverse(),
+    projected: estimate.projected && [...estimate.projected].reverse(),
+    xg: estimate.xg && [...estimate.xg].reverse(),
+  }));
 }
 
 function renderMatchAnalysis(events, selectedId) {
@@ -5520,14 +5568,18 @@ function renderMatchAnalysis(events, selectedId) {
   for (const event of events) byId.set(event.id, event);
   const local = [...byId.values()];
   const linkedIds = new Set(local.map((event) => event.sports?.externalIds?.sportapi).filter(Boolean));
-  const calendarIds = new Set(analysisCatalog.map(({ externalId }) => externalId));
+  const calendarById = new Map(analysisCatalog.map((event) => [event.externalId, event]));
   if (selectedId) dom.analysisSearch.value = "";
   const words = normalizeText(dom.analysisSearch.value).trim().split(/\s+/).filter(Boolean);
   const groups = [
-    ...local.filter((event) => hasMatchAnalysis(event) || calendarIds.has(event.sports?.externalIds?.sportapi)),
+    ...local.flatMap((event) => {
+      const item = calendarById.get(event.sports?.externalIds?.sportapi);
+      return item ? [{ ...event, forecasts: forecastsForAgendaEvent(event, item) }] : hasMatchAnalysis(event) ? [event] : [];
+    }),
     ...analysisCatalog.filter(({ externalId }) => !linkedIds.has(externalId)),
   ].filter((event) => {
-    const label = normalizeText([event.homeTeam, event.awayTeam, event.leagueName].filter(Boolean).join(" "));
+    const label = normalizeText([event.homeTeam, event.awayTeam, event.leagueName,
+      ...(event.forecasts || []).map(({ provider }) => FORECAST_SOURCES[provider])].filter(Boolean).join(" "));
     return words.every((word) => label.includes(word));
   }).sort(sortAgendaEvents);
   const selectedIndex = selectedId ? groups.findIndex((event) => event.id === selectedId || event.alternateIds?.includes(selectedId)) : -1;

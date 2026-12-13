@@ -694,6 +694,15 @@ body.has-event-detail { overflow: hidden; }
 }
 .match-analysis-form .is-w { background: #1d4838; }
 .match-analysis-form .is-l { background: #633035; }
+.match-forecast-metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px 16px;
+  margin: 8px 0 12px;
+  font-size: .85rem;
+}
+.match-forecast-metrics dt { color: var(--mundial-dim); overflow-wrap: anywhere; }
+.match-forecast-metrics dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
 
 @media (max-width: 680px) {
   .mundial-event-detail {

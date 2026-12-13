@@ -91,6 +91,8 @@ El respaldo de fútbol se activa al guardar `BIGBALLS_API_KEY` en el mismo conte
 
 Flashscore y SofaScore quedan fuera de los adaptadores disponibles. La disponibilidad y la frecuencia del marcador dependen del deporte, los permisos y la cobertura contratada. [OpenLigaDB](https://openligadb.de/en/terms-of-use) · [TheSportsDB](https://www.thesportsdb.com/docs_terms_of_use.php) · [NHL](https://www.nhl.com/info/terms-of-service) · [API-SPORTS](https://api-sports.io/terms) · [Football-Data](https://www.football-data.org/about)
 
+Las estimaciones de Gambeta AI y ZCode se actualizan cada 15 minutos. `SPORTS_ANALYSIS_FORECASTS` permite elegir las fuentes de estimaciones. El catálogo identifica la fuente de cada estimación y muestra por separado los marcadores confirmados.
+
 ## Teclado
 
 - `ArrowRight`, `PageDown` o `N`: siguiente fuente.
