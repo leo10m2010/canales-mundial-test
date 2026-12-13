@@ -160,9 +160,11 @@ const PROVIDERS_URL = "/.netlify/functions/providers";
 const SPORTS_INFORMATION_URL = "/.netlify/functions/sports-information";
 const SPORT_INFORMATION_PROVIDERS = {
   espn: "ESPN", nhl: "NHL", openligadb: "OpenLigaDB", thesportsdb: "TheSportsDB", "api-football": "API-Football",
-  "football-data": "Football-Data", "api-rugby": "API-Rugby", "api-volleyball": "API-Volleyball",
+  "football-data": "Football-Data", "api-rugby": "API-Rugby", "api-volleyball": "API-Volleyball", sportapi: "SportAPI",
 };
-const SPORTS_CREDIT_LINKS = { openligadb: "https://openligadb.de/en/license", "football-data": "https://www.football-data.org/" };
+const SPORTS_CREDIT_LINKS = {
+  openligadb: "https://openligadb.de/en/license", "football-data": "https://www.football-data.org/", sportapi: "https://sportapi.ai/",
+};
 const FUTBOL_LIBRE_PROVIDER = "Fútbol Libre";
 const FUTBOL_LIBRE = { id: "futbol-libre", name: FUTBOL_LIBRE_PROVIDER };
 const STREAMX_PROVIDER = "StreamX-HD";
@@ -5380,7 +5382,8 @@ function openEventDetail(event, { refresh = false, trigger = document.activeElem
   const scoreProvider = event.sports?.provider || event.scoreProvider;
   const sportsProvider = SPORT_INFORMATION_PROVIDERS[scoreProvider];
   if (sportsProvider) {
-    const credit = event.sports?.credit || (scoreProvider === "openligadb" && "OpenLigaDB · ODbL");
+    const credit = event.sports?.credit || (scoreProvider === "openligadb" && "OpenLigaDB · ODbL")
+      || (scoreProvider === "sportapi" && sportsProvider);
     const creditLink = credit && SPORTS_CREDIT_LINKS[scoreProvider];
     const source = createElement(creditLink ? "a" : "p", "mundial-provider-note",
       "Datos deportivos · " + (credit || sportsProvider));

@@ -9,13 +9,18 @@
     ["la lakers", "los angeles lakers"], ["la kings", "los angeles kings"],
     ["sj sharks", "san jose sharks"], ["lask linz", "lask"],
     ["west brom", "west bromwich albion"], ["ad ceuta", "ceuta"], ["augsburgo", "augsburg"],
+    ["olympique lyon", "lyon"], ["olympique lyonnais", "lyon"],
+    ["olympique marsella", "marseille"], ["olympique de marsella", "marseille"], ["olympique de marseille", "marseille"],
+    ["as monaco", "monaco"], ["stade rennais", "rennes"], ["lille osc", "lille"],
+    ["us lecce", "lecce"], ["sassuolo calcio", "sassuolo"], ["us sassuolo calcio", "sassuolo"],
   ]);
   const women = /\b(?:femenin[oa]s?|femenil|women(?: s)?|ladies|damen|frauen|feminino|feminina|fem|liga f|w|wta|wnba)\b/g;
   const age = /\b(?:under|sub|u)\s*(\d{2})\b/g;
   const reserves = /\b(?:reserves?|reservas?|ii|equipo b)\b/g;
   const youth = /\b(?:juvenil(?:es)?|youth|junior(?:es)?|academy|academia)\b/g;
   const countries = { espana: "spain", inglaterra: "england", alemania: "germany", brasil: "brazil",
-    francia: "france", italia: "italy", "paises bajos": "netherlands", eeuu: "united states", usa: "united states" };
+    francia: "france", fr: "france", italia: "italy", it: "italy", "paises bajos": "netherlands",
+    eeuu: "united states", usa: "united states" };
 
   function fold(value) {
     return String(value ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()

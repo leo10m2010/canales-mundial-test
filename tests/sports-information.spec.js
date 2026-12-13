@@ -78,6 +78,71 @@ function memoryStore() {
   };
 }
 
+test("SportAPI shares one request across both leagues and enriches only existing channel-backed fixtures", async () => {
+  const day = "2026-12-12";
+  const kickoff = day + "T17:00:00Z";
+  const current = Date.parse(kickoff) + 50 * 60_000;
+  const agendaRow = (id, title, hasChannel = true) => ({
+    id, title, time: kickoff, servers: hasChannel ? [{ url: stream + id }] : [],
+  });
+  const events = scopedAgenda({ stream: { sports: [{ name: "Football", leagues: [
+    { name: "Serie A", events: [agendaRow("lecce", "Lecce vs Sassuolo"), agendaRow("unlisted", "Parma vs Napoli", false)] },
+    { name: "Ligue 1", events: [agendaRow("lyon", "Olympique Lyon vs Olympique Marsella")] },
+    { name: "Serie A Femenina", events: [agendaRow("women", "Lecce vs Sassuolo")] },
+  ] }] } }, current);
+  const fixtureRow = (id, league_name, league_geo, home_team, away_team, extra = {}) => ({
+    id, league_name, league_geo, home_team, away_team, kickoff_utc: kickoff,
+    status: "LIVE", minute: "55'", home_score: 0, away_score: 1, ...extra,
+  });
+  const data = [
+    fixtureRow(11, "Italian Serie A", "IT", "US Lecce", "Sassuolo Calcio"),
+    fixtureRow(12, "French Ligue 1", "FR", "Olympique de Marseille", "Olympique Lyonnais", { minute: "HT" }),
+    fixtureRow(13, "Italian Serie A", "IT", "Parma", "Napoli"),
+    fixtureRow(14, "Serie A", "BR", "Lecce", "Sassuolo"),
+    fixtureRow(15, "Italian Serie A Women", "IT", "Lecce", "Sassuolo"),
+    fixtureRow(16, "Ligue 1", "FR", "US Lecce", "Sassuolo Calcio"),
+  ];
+  const config = loadConfig({ SPORTS_DATA_PROVIDERS: "", SPORTAPI_API_KEY: "test-key" });
+  const store = memoryStore();
+  const calls = [];
+  async function fetcher(url, options) {
+    calls.push(url);
+    expect(options.headers["X-Api-Key"]).toBe("test-key");
+    return Response.json({ success: true, date: day, data });
+  }
+  const snapshot = await refreshSports({ store, events, config, now: current, fetcher });
+  expect(calls).toEqual(["https://sportapi.ai/api/fixtures/date/" + day]);
+  expect(Object.keys(snapshot.events).sort()).toEqual(["lecce", "lyon"]);
+  expect(snapshot.events.lecce).toMatchObject({ provider: "sportapi", status: "live", clock: "55′", credit: "SportAPI",
+    externalIds: { sportapi: "11" }, participants: [{ score: 0 }, { score: 1 }] });
+  expect(snapshot.events.lyon).toMatchObject({ status: "halftime", participants: [{ score: 1 }, { score: 0 }] });
+  await refreshSports({ store, events, config, now: current + 15_000, fetcher });
+  expect(calls).toHaveLength(1);
+});
+
+test("SportAPI uses no requests without an eligible match or when the monthly ceiling is reached", async () => {
+  const config = loadConfig({ SPORTS_DATA_PROVIDERS: "", SPORTAPI_API_KEY: "test-key",
+    SPORTS_DATA_DAILY_LIMITS: '{"sportapi":2000}' });
+  expect(config.enabled.get("sportapi")).toMatchObject({ dailyLimit: 1000, monthlyLimit: 7000 });
+  expect(loadConfig({ SPORTS_DATA_PROVIDERS: "" }).enabled.has("sportapi")).toBe(false);
+  const event = { id: "lecce", league: "Serie A", country: "Italy", sport: "soccer", time: now,
+    title: "Lecce vs Sassuolo", names: ["Lecce", "Sassuolo"] };
+  const store = memoryStore();
+  const calls = [];
+  const fetcher = async (url) => {
+    calls.push(url);
+    return Response.json({ success: true, date: url.split("/").at(-1), data: [] });
+  };
+  await refreshSports({ store, events: [{ ...event, time: now + 6 * 60_000 }], config, now, fetcher });
+  expect(calls).toHaveLength(0);
+  await store.setJSON("quotas/v1", { day: "2026-12-09", month: "2026-12", monthlyUsed: { sportapi: 7000 } });
+  await refreshSports({ store, events: [event], config, now, fetcher });
+  expect(calls).toHaveLength(0);
+  const january = Date.parse("2027-01-01T00:30:00Z");
+  await refreshSports({ store, events: [{ ...event, time: january }], config, now: january, fetcher });
+  expect(calls).toEqual(["https://sportapi.ai/api/fixtures/date/2027-01-01"]);
+});
+
 function testConfig(quota = 20) {
   return loadConfig({
     SPORTS_DATA_PROVIDERS: "espn", SPORTS_DATA_PERMISSIONS: '{"espn":"Grant used in tests"}',

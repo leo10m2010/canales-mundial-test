@@ -1,5 +1,6 @@
 const { fixture, score } = require("./model");
 const { list, str } = require("./agenda");
+const { sportApiLeague } = require("./config");
 
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports/";
 const NHL = "https://api-web.nhle.com/v1/score/";
@@ -7,6 +8,7 @@ const OPENLIGA = "https://api.openligadb.de/";
 const OPENLIGA_HEADERS = { "User-Agent": "MundialPlus/5 (+https://github.com/leo10m2010/canales-mundial-test)" };
 const FOOTBALL_DATA = "https://api.football-data.org/v4/competitions/";
 const API_FOOTBALL = "https://v3.football.api-sports.io/fixtures";
+const SPORTAPI = "https://sportapi.ai/api/fixtures/date/";
 const SPORTSDB = "https://www.thesportsdb.com/api/v1/json/";
 
 function requireList(value) {
@@ -150,6 +152,30 @@ function apiFootballFixtures(data) {
   });
 }
 
+function sportApiFixtures(data, job) {
+  if (data?.success !== true || data.date !== job.day) throw new Error("invalid_schema");
+  return requireList(data.data).flatMap((game) => {
+    const league = sportApiLeague(game?.league_name, game?.league_geo || game?.league_zone, true);
+    if (!league) return [];
+    const time = str(game.kickoff_utc);
+    if (!time.endsWith("Z")) return [];
+    const minute = str(game.minute).toUpperCase();
+    const status = str(game.status).toUpperCase();
+    const phase = status === "PENS" ? "finished"
+      : status === "LIVE" && minute === "HT" ? "halftime" : statusFor(status);
+    const liveMinute = minute.match(/^(\d{1,3}(?:\s*\+\s*\d{1,2})?)[′']?$/);
+    const hasScore = ["live", "halftime", "finished"].includes(phase);
+    return [{
+      id: game.id, time, ...league, status: phase,
+      clock: phase === "live" && liveMinute ? liveMinute[1].replace(/\s/g, "") + "′" : "",
+      participants: ["home", "away"].map((side) => ({
+        id: game[side + "_id"], name: game[side + "_team"], aliases: [game[side + "_short"]],
+        score: hasScore ? game[side + "_score"] : null, side,
+      })),
+    }];
+  });
+}
+
 function apiGamesRequest(host, job, key) {
   const query = new URLSearchParams({ date: job.day, league: job.league, season: job.season, timezone: "UTC" });
   return [host + "/games?" + query, { "x-apisports-key": key }];
@@ -264,6 +290,7 @@ const adapters = {
     { "X-Auth-Token": key }], footballDataFixtures),
   "api-football": adapter((job, key) => [API_FOOTBALL + "?season=" + job.season + "&league=" + job.league + "&date=" + job.day,
     { "x-apisports-key": key }], apiFootballFixtures),
+  sportapi: adapter((job, key) => [SPORTAPI + job.day, { "X-Api-Key": key }], sportApiFixtures),
   "api-rugby": adapter((job, key) => apiGamesRequest("https://v1.rugby.api-sports.io", job, key), apiGamesFixtures),
   "api-volleyball": adapter((job, key) => apiGamesRequest("https://v1.volleyball.api-sports.io", job, key), apiGamesFixtures),
   thesportsdb: adapter((job, key) => {

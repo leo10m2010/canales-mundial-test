@@ -19,9 +19,23 @@ const ROUTES = {
 };
 const FOOTBALL_DATA = { "eng.1": "PL", "esp.1": "PD", "ita.1": "SA", "ger.1": "BL1", "fra.1": "FL1",
   "bra.1": "BSA", "uefa.champions": "CL" };
+const SPORTAPI_LEAGUES = [
+  { scope: "serie-a", league: "Serie A", country: "Italy", countries: ["italy", "italia", "it", "italie"],
+    names: ["serie a", "italian serie a", "serie a enilive"], qualified: "italian serie a" },
+  { scope: "ligue-1", league: "Ligue 1", country: "France", countries: ["france", "francia", "fr"],
+    names: ["ligue 1", "french ligue 1", "ligue 1 mcdonalds", "ligue 1 mcdonald s"], qualified: "french ligue 1" },
+];
 const MODE = { espn: {}, nhl: {}, openligadb: {}, thesportsdb: { key: "SPORTSDB_PRODUCTION_KEY" },
   "api-football": { key: "API_FOOTBALL_KEY" }, "football-data": { key: "FOOTBALL_DATA_API_KEY" },
+  sportapi: { key: "SPORTAPI_API_KEY", dailyLimit: 1000, monthlyLimit: 7000 },
   "api-rugby": { key: "SPORTS_API_RUGBY_KEY" }, "api-volleyball": { key: "SPORTS_API_VOLLEYBALL_KEY" } };
+
+function sportApiLeague(name, country, upstream = false) {
+  const label = fold(name);
+  const region = fold(country);
+  return SPORTAPI_LEAGUES.find((league) => league.names.includes(label)
+    && (region ? league.countries.includes(region) : !upstream || label === league.qualified));
+}
 
 function json(value) {
   try {
@@ -39,18 +53,23 @@ function loadConfig(env = process.env, warn = console.warn) {
   const permissions = json(env.SPORTS_DATA_PERMISSIONS);
   const limits = json(env.SPORTS_DATA_DAILY_LIMITS);
   const enabled = new Map();
-  for (const id of new Set((env.SPORTS_DATA_PROVIDERS ?? "openligadb").toLowerCase().split(/[\s,]+/))) {
+  const providers = new Set((env.SPORTS_DATA_PROVIDERS ?? "openligadb").toLowerCase().split(/[\s,]+/));
+  if (env.SPORTAPI_API_KEY?.trim()) providers.add("sportapi");
+  for (const id of providers) {
     if (!Object.hasOwn(MODE, id)) continue;
-    const key = MODE[id].key ? env[MODE[id].key] || (id === "thesportsdb" && env.THESPORTSDB_API_KEY) : "";
-    if (id !== "openligadb" && !(typeof permissions[id] === "string" && permissions[id].trim())) {
+    const mode = MODE[id];
+    const key = mode.key ? (env[mode.key] || (id === "thesportsdb" && env.THESPORTSDB_API_KEY) || "").trim() : "";
+    // The published terms of OpenLigaDB and SportAPI allow display in an app.
+    if (!["openligadb", "sportapi"].includes(id) && !(typeof permissions[id] === "string" && permissions[id].trim())) {
       warn("[sports] provider_disabled", id, "permission_required");
       continue;
     }
-    if (MODE[id].key && (!key || (id === "thesportsdb" && ["123", "3"].includes(key)))) {
+    if (mode.key && (!key || (id === "thesportsdb" && ["123", "3"].includes(key)))) {
       warn("[sports] provider_disabled", id, "production_key_required");
       continue;
     }
-    enabled.set(id, { key, dailyLimit: boundedNumber(limits[id], id.startsWith("api-") ? 90 : 1200, 5000) });
+    enabled.set(id, { key, dailyLimit: boundedNumber(limits[id], mode.dailyLimit ?? (id.startsWith("api-") ? 90 : 1200), mode.dailyLimit ?? 5000),
+      ...(mode.monthlyLimit && { monthlyLimit: mode.monthlyLimit }) });
   }
   let curated = [];
   try {
@@ -115,6 +134,12 @@ function scopesFor(event, config) {
     const league = FOOTBALL_DATA[competition];
     add("football-data", league, league + "/" + utcDay, { league, day: utcDay });
   }
+  const sportApi = event.sport === "soccer" && sportApiLeague(event.league, event.country);
+  if (sportApi && event.names?.length === 2 && config.enabled.has("sportapi")) {
+    for (const date of new Set([sportsDay(event.time, "Europe/Paris"), utcDay])) {
+      add("sportapi", sportApi.scope, date, { day: date });
+    }
+  }
   if (apiProvider && Number.isSafeInteger(apiLeague?.league) && /^\d{4}(?:-\d{4})?$/.test(String(apiLeague.season))) {
     const { league, season: apiSeason } = apiLeague;
     add(apiProvider, String(league), league + "/" + apiSeason + "/" + utcDay,
@@ -128,4 +153,4 @@ function scopesFor(event, config) {
   return jobs;
 }
 
-module.exports = { loadConfig, scopesFor, sportsDay };
+module.exports = { loadConfig, scopesFor, sportsDay, sportApiLeague };

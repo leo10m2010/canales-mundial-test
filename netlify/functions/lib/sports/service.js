@@ -8,7 +8,7 @@ const { approvedImage, validateImage, readBytes } = require("./artwork");
 
 const DAY = 1440 * MINUTE;
 const MAX_HOLD = 4 * 60 * MINUTE;
-const PROVIDER_ORDER = ["nhl", "espn", "api-football", "api-rugby", "api-volleyball", "football-data", "openligadb", "thesportsdb"];
+const PROVIDER_ORDER = ["nhl", "espn", "sportapi", "api-football", "api-rugby", "api-volleyball", "football-data", "openligadb", "thesportsdb"];
 const FINISHED = new Set(["finished", "canceled"]);
 const STORAGE_NAME = "mundial-sports-information";
 const SNAPSHOT_KEY = "published/v1";
@@ -31,19 +31,30 @@ function isCurrent(row, now) {
 
 function requestBudget(config, now, previous, fetcher, deadline) {
   const day = sportsDay(now, "UTC");
+  const month = day.slice(0, 7);
   const used = previous?.day === day ? (previous.used || {}) : {};
+  const monthlyUsed = previous?.month === month ? (previous.monthlyUsed || {}) : {};
   const blocked = previous?.blocked || {};
   let remaining = 18;
   function consume(provider) {
     if (!remaining || Date.now() >= deadline) throw new Error("request_budget");
     if (blocked[provider] > now) throw new Error("provider_backoff");
     const count = used[provider] || 0;
-    if (count >= (config.enabled.get(provider)?.dailyLimit ?? 100)) throw new Error("quota_reached");
+    const { dailyLimit = 100, monthlyLimit } = config.enabled.get(provider) || {};
+    if (count >= dailyLimit) throw new Error("quota_reached");
+    if (monthlyLimit) {
+      const monthlyCount = monthlyUsed[provider] || 0;
+      if (monthlyCount >= monthlyLimit) {
+        const [year, monthNumber] = month.split("-").map(Number);
+        throw Object.assign(new Error("quota_reached"), { retryAfter: Date.UTC(year, monthNumber, 1) - now });
+      }
+      monthlyUsed[provider] = monthlyCount + 1;
+    }
     used[provider] = count + 1;
     remaining--;
   }
   return {
-    counts: { day, used, blocked },
+    counts: { day, used, blocked, month, monthlyUsed },
     async get(provider, url, headers) {
       consume(provider);
       const response = await fetcher(url, { headers, redirect: "error", signal: AbortSignal.timeout(2500) });
@@ -96,7 +107,7 @@ async function cachedQuery({ store, job, ttl, now, budget, config, catalog = fal
         ? error.message : error.name === "TimeoutError" ? "timeout" : "upstream_error";
     if (code === "request_budget" || error.message === "provider_backoff") return previous;
     const failures = (previous?.failures || 0) + 1;
-    const backoff = code === "quota_reached" ? DAY - now % DAY
+    const backoff = code === "quota_reached" ? error.retryAfter ?? (DAY - now % DAY)
       : Math.max(error.retryAfter || 0, code === "http_429" || (error.status >= 401 && error.status <= 403) ? 5 * MINUTE : MINUTE,
         Math.min(60, 2 ** Math.min(failures - 1, 6)) * MINUTE);
     const record = { ...previous, failures, backoffUntil: now + backoff };
@@ -116,7 +127,8 @@ function plan(events, previous, config, now) {
     if (final && now - (prior.finalizedSeenAt || prior.observedAt) > 10 * MINUTE) continue;
     const distance = Math.abs(event.time - now);
     const active = !final && (["live", "halftime"].includes(prior?.status) || event.time <= now + 15 * MINUTE);
-    const scopes = scopesFor(event, config);
+    const withinScoreWindow = event.time >= now - MAX_HOLD && event.time <= now + 5 * MINUTE;
+    const scopes = scopesFor(event, config).filter((job) => job.provider !== "sportapi" || withinScoreWindow);
     eventJobs.set(event.id, scopes);
     for (const job of scopes) {
       const existing = jobs.get(job.key);
@@ -395,6 +407,7 @@ async function refreshSports({ store, events, config, now = Date.now(), deadline
       continue;
     }
     if (row.provider === "openligadb") row.credit = "OpenLigaDB · ODbL 1.0";
+    if (row.provider === "sportapi") row.credit = "SportAPI";
     if (row.provider === "football-data") row.credit = "Football data provided by the Football-Data.org API";
   }
   const snapshot = { version: 1, updatedAt: now, events: published };

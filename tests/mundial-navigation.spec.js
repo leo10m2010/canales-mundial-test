@@ -18,7 +18,7 @@ test("centers match details and updates the confirmed live score in the open pan
     if (path.endsWith("/sports-information")) return route.fulfill({ json: {
       version: 1, updatedAt: Date.now(), events: score === null ? {} : {
         "live-match": {
-          originalId: "live-match", provider: "football-data", status: "live",
+          originalId: "live-match", provider: "sportapi", credit: "SportAPI", status: "live",
           startsAt: instant, observedAt: Date.now(), clock: "32′",
           participants: [{ name: "Lecce", score }, { name: "Sassuolo", score: 0 }],
         },
@@ -48,6 +48,7 @@ test("centers match details and updates the confirmed live score in the open pan
   });
   await expect(dialog.locator(".mundial-detail-score.is-confirmed")).toHaveText("1 – 0");
   await expect(dialog.getByText(/32′/)).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Datos deportivos · SportAPI" })).toHaveAttribute("href", "https://sportapi.ai/");
   await expect(row.locator(".agenda-event-link .event-scoreline")).toHaveText("1 — 0");
   await expect(row.locator(".agenda-entry-outcome .event-scoreline")).toHaveCount(0);
   await page.keyboard.press("Escape");
