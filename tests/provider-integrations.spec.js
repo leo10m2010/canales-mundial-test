@@ -118,6 +118,28 @@ test("LA18 keeps its last valid agenda when that resource alone fails", async ()
   }
 });
 
+test("a category outage retries after one minute instead of waiting for the daily cache", async () => {
+  const { readResource } = require("../netlify/functions/lib/provider-resource");
+  const clock = Date.now;
+  let time = now;
+  let attempts = 0;
+  Date.now = () => time;
+  const read = () => readResource("test/daily-categories", 86_400_000, 86_400_000, null, async () => {
+    if (++attempts === 1) throw new DOMException("Timed out", "TimeoutError");
+    return { items: ["Basketball"] };
+  });
+  try {
+    expect(await read()).toMatchObject({ state: "unavailable", error: "connection_timeout" });
+    time += 59_999;
+    await read();
+    expect(attempts).toBe(1);
+    time++;
+    expect(await read()).toMatchObject({ state: "current", items: ["Basketball"] });
+  } finally {
+    Date.now = clock;
+  }
+});
+
 test("four providers share one classic with the original playback source and regional catalogs", async ({ page }) => {
   await page.clock.setFixedTime(new Date(now));
   const classic = { title: "Alianza Lima vs Universitario", league: "Liga 1", sport: "soccer", startsAt: kickoff };

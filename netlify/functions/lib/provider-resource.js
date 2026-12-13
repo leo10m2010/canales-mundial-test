@@ -24,16 +24,30 @@ function resourceView(record, now, maxAge) {
   return { ...record, items: usable ? record.items : [], state: usable ? record.error ? "stale" : "current" : "unavailable" };
 }
 
+function recentlyChecked(record, now, ttl) {
+  return record && now - record.checkedAt < (record.error ? Math.min(ttl, 60_000) : ttl);
+}
+
+function errorCode(error) {
+  if (/^(?:http_\d{3}|invalid_[a-z_]+)$/.test(error.message)) return error.message;
+  if (error.name === "TimeoutError" || error.cause?.code === "UND_ERR_CONNECT_TIMEOUT") return "connection_timeout";
+  if (error instanceof SyntaxError) return "invalid_json";
+  const code = error.cause?.code;
+  if (code === "NON_PUBLIC_DESTINATION") return "destination_rejected";
+  if (["ENOTFOUND", "EAI_AGAIN"].includes(code)) return "dns_error";
+  return "request_failed";
+}
+
 async function readResource(key, ttl, maxAge, store, load) {
   const now = Date.now();
   const resource = resources.get(key) || {};
   resources.set(key, resource);
   if (resource.pending) return resource.pending;
-  if (resource.last && now - resource.last.checkedAt < ttl) return resourceView(resource.last, now, maxAge);
+  if (recentlyChecked(resource.last, now, ttl)) return resourceView(resource.last, now, maxAge);
   resource.pending = (async () => {
     const saved = await readRecord(store, key);
     const previous = (saved?.checkedAt || 0) > (resource.last?.checkedAt || 0) ? saved : resource.last;
-    if (previous && now - previous.checkedAt < ttl) {
+    if (recentlyChecked(previous, now, ttl)) {
       resource.last = previous;
       return resourceView(previous, now, maxAge);
     }
@@ -44,8 +58,7 @@ async function readResource(key, ttl, maxAge, store, load) {
       next = { ...loaded, updatedAt: Date.now(), identified: sources.identified,
         domains: storedDomains(previous?.domains, sources.hosts, now) };
     } catch (error) {
-      const message = error.message;
-      next = { ...previous, error: /^(?:http_\d{3}|invalid_[a-z_]+)$/.test(message) ? message : "request_failed" };
+      next = { ...previous, error: errorCode(error) };
     }
     resource.last = { ...next, checkedAt: now };
     await writeRecord(store, key, resource.last);
