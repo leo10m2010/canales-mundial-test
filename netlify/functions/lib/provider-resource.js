@@ -63,7 +63,7 @@ async function readResource(key, ttl, maxAge, store, load) {
       next = { ...loaded, updatedAt: Date.now(), identified: sources.identified,
         domains: storedDomains(previous?.domains, sources.hosts, now) };
     } catch (error) {
-      next = { ...previous, error: errorCode(error) };
+      next = { ...previous, error: errorCode(error), redirect: error.redirect };
     }
     resource.last = { ...next, checkedAt: now };
     await writeRecord(store, key, resource.last);

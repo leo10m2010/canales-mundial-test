@@ -85,26 +85,37 @@ test("VivoGol checks pagination and drops expired games even when the feed label
   expect(sources.hosts.get("new.example.org")).toBe(2);
 });
 
-test("VivoGol metadata uses a fresh verified TLS connection and reports upstream status without following redirects", async () => {
+test("VivoGol metadata follows at most one HTTPS canonical redirect on the same origin", async () => {
   const originalGet = https.get;
   const { fetchJson } = require("../netlify/functions/lib/provider-resource");
   const endpoint = "https://ws.kora-api.space/api/matches";
   const calls = [];
   let statusCode = 200;
+  let location = "https://example.org/alternate?private=redacted";
   https.get = (url, options, receive) => {
     calls.push([url.href, options.agent, typeof options.lookup, options.headers["accept-encoding"]]);
     const response = Object.assign(Readable.from([Buffer.from('{"total":20}')]), {
-      statusCode, headers: { "content-type": "application/json", location: "https://example.org/alternate" },
+      statusCode: url.pathname.endsWith("/") ? 200 : statusCode, headers: { "content-type": "application/json", location },
     });
     queueMicrotask(() => receive(response));
     return new EventEmitter();
   };
   try {
     await expect(fetchJson(endpoint, getPublicHttps)).resolves.toEqual({ total: 20 });
-    statusCode = 302;
-    await expect(fetchJson(endpoint, getPublicHttps)).rejects.toThrow("http_302");
+    const getMetadata = (value, options) => getPublicHttps(value, { ...options, followCanonicalRedirect: true });
+    statusCode = 301;
+    await expect(fetchJson(endpoint, getMetadata)).rejects.toMatchObject({
+      message: "http_301", redirect: { origin: "https://example.org", sameResource: false },
+    });
+    location = "http://ws.kora-api.space/api/matches/";
+    await expect(fetchJson(endpoint, getMetadata)).rejects.toMatchObject({
+      message: "http_301", redirect: { origin: "http://ws.kora-api.space", sameResource: true },
+    });
+    location = "/api/matches/?page=2";
+    await expect(fetchJson(endpoint + "?page=2", getMetadata)).resolves.toEqual({ total: 20 });
     expect(() => getPublicHttps("https://127.0.0.1/private")).toThrow("invalid_destination");
-    expect(calls).toEqual([[endpoint, false, "function", "identity"], [endpoint, false, "function", "identity"]]);
+    expect(calls).toEqual([endpoint, endpoint, endpoint, endpoint + "?page=2", endpoint + "/?page=2"]
+      .map((url) => [url, false, "function", "identity"]));
   } finally {
     https.get = originalGet;
   }

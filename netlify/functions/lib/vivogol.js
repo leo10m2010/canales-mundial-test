@@ -14,7 +14,8 @@ const definition = {
 const DAY = 86_400_000;
 const MAX_PAGES = 4;
 const text = (value) => typeof value === "string" || Number.isSafeInteger(value) ? String(value).trim().slice(0, 240) : "";
-const getMetadata = (url) => fetchJson(url, getPublicHttps, 6500);
+const getMetadata = (url) => fetchJson(url, (value, options) =>
+  getPublicHttps(value, { ...options, followCanonicalRedirect: true }), 6500);
 
 function parseInstant(value) {
   const raw = text(value).replace(" ", "T");
@@ -171,8 +172,8 @@ async function loadVivoGol(request) {
     diagnostics: { events: state, channels: "not_applicable", api: agenda.error ? "unavailable" : "current",
       errors: [agenda.error, categories.error, ...(agenda.pagination || [])].filter(Boolean),
       metadata: {
-        agenda: { checkedAt: agenda.checkedAt, error: agenda.error },
-        categories: { checkedAt: categories.checkedAt, error: categories.error },
+        agenda: { checkedAt: agenda.checkedAt, error: agenda.error, redirect: agenda.redirect },
+        categories: { checkedAt: categories.checkedAt, error: categories.error, redirect: categories.redirect },
       },
     },
     stats: { received: agenda.received || 0, unique: events.length, duplicates: agenda.duplicates || 0, activeChannels: 0,
