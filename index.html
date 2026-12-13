@@ -189,12 +189,12 @@
       </div>
       <div class="tv-overlay" id="tvOverlay" tabindex="-1" role="button" aria-label="Abrir canales con control remoto TV" aria-haspopup="dialog">
         <span>Control TV activo</span>
-        <small>Izq/Der cambian fuente · Arr/Ab cambia ventana en vista doble · OK/Menu abre canales · Back vuelve</small>
+        <small>OK abre controles · Menú abre canales · Atrás vuelve</small>
       </div>
       <div class="channel-switcher" id="channelSwitcher" role="dialog" tabindex="-1" aria-label="Cambiar canal" aria-hidden="true"></div>
       <div class="channel-toast" id="channelToast" role="status" aria-live="polite" aria-atomic="true"></div>
       <div class="mundial-controls-edge" aria-hidden="true"></div>
-      <div class="toolbar mundial-toolbar" aria-label="Controles del reproductor">
+      <div class="toolbar mundial-toolbar" role="group" aria-label="Controles del reproductor">
         <button class="icon-button" type="button" id="channelsButton" aria-label="Canales" aria-expanded="false" aria-controls="channelSwitcher" title="Canales (C)">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
@@ -219,7 +219,7 @@
           </svg>
           <span class="mundial-control-label">Pantalla completa</span>
         </button>
-        <button class="icon-button" type="button" id="playerOptionsButton" aria-expanded="false" aria-controls="playerOptions" title="Opciones">
+        <button class="icon-button" type="button" id="playerOptionsButton" aria-label="Opciones" aria-expanded="false" aria-controls="playerOptions" title="Opciones">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16M8 5v4m8 1v4m-5 1v4" /></svg>
           <span class="mundial-control-label">Opciones</span>
         </button>
@@ -240,11 +240,11 @@
             </svg>
             <span class="mundial-control-label">Protección de ventanas</span>
           </button>
-          <button class="icon-button" type="button" id="iframeControlButton" aria-label="Liberar iframe" title="Liberar iframe (I)">
+          <button class="icon-button" type="button" id="iframeControlButton" aria-label="Usar controles de la señal" title="Usar controles de la señal (I)">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" />
             </svg>
-            <span class="mundial-control-label">Control de la señal</span>
+            <span class="mundial-control-label">Controles de la señal</span>
           </button>
         </div>
         <button class="icon-button player-back" type="button" id="closeButton" aria-label="Atrás" title="Atrás (Esc)">

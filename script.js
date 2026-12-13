@@ -4126,8 +4126,10 @@ function syncTvOverlay() {
   dom.player.classList.toggle("is-tv-overlay-active", active);
   dom.iframeControlButton.classList.toggle("is-active", active);
   dom.iframeControlButton.hidden = !isTvMode();
-  dom.iframeControlButton.setAttribute("aria-label", active ? "Liberar iframe" : "Recuperar control TV");
-  dom.iframeControlButton.setAttribute("title", active ? "Liberar iframe (I)" : "Recuperar control TV (I)");
+  const label = active ? "Usar controles de la señal" : "Recuperar control TV";
+  dom.iframeControlButton.setAttribute("aria-label", label);
+  dom.iframeControlButton.setAttribute("title", label + " (I)");
+  dom.iframeControlButton.querySelector(".mundial-control-label").textContent = label;
 }
 
 function focusTvOverlay() {
@@ -4140,7 +4142,7 @@ function focusTvOverlay() {
   }, 0);
 }
 
-function toggleIframeControl() {
+function toggleIframeControl({ focus = true } = {}) {
   if (!isTvMode()) {
     return;
   }
@@ -4157,8 +4159,8 @@ function toggleIframeControl() {
   });
 
   if (tvOverlayLocked) {
-    focusTvOverlay();
-  }
+    if (focus) focusTvOverlay();
+  } else getPaneStage().querySelector(".player-frame")?.focus({ preventScroll: true });
 }
 
 function syncEmbedSecurityButton() {
@@ -5778,7 +5780,11 @@ function bindMundialNavigation() {
   });
   dom.playerOptionsButton.addEventListener("click", () => togglePlayerOptions(undefined, { focus: true }));
   dom.playerOptions.addEventListener("click", (event) => {
-    if (event.target.closest("button") && !dom.playerOptions.hidden) togglePlayerOptions(false, { focus: true });
+    const button = event.target.closest("button");
+    if (!button || dom.playerOptions.hidden) return;
+    const signalControls = button === dom.iframeControlButton;
+    togglePlayerOptions(false, { focus: !signalControls });
+    if (signalControls) revealControls();
   });
 }
 

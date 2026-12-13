@@ -107,7 +107,7 @@ Flashscore y SofaScore quedan fuera de los adaptadores disponibles. La disponibi
 
 En modo TV, la navegacion usa foco espacial: las flechas saltan al boton visualmente mas cercano en esa direccion.
 
-En pantalla completa y en Android TV, la barra se oculta tras unos segundos de inactividad. Mueve el mouse al borde inferior, toca ese borde o pulsa `OK` en el mando para volver a mostrarla.
+Los controles laterales del reproductor se ocultan tras unos segundos de inactividad. Muévelos a la vista con el mouse o un toque en la parte superior del borde derecho, o pulsa `OK` en el mando. El volumen y las pistas de audio se ajustan desde los controles de la señal.
 
 ## Pruebas
 

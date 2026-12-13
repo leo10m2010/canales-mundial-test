@@ -58,6 +58,7 @@ public class MainActivity extends Activity {
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
     private boolean toolbarNavigationActive;
+    private boolean signalControlsActive;
     private boolean mainFrameFailed;
     private boolean destroyed;
     private String webUserAgent;
@@ -161,6 +162,7 @@ public class MainActivity extends Activity {
                 if (destroyed || "about:blank".equals(url)) return;
                 mainFrameFailed = false;
                 toolbarNavigationActive = false;
+                signalControlsActive = false;
                 showLoading();
             }
 
@@ -404,6 +406,7 @@ public class MainActivity extends Activity {
         mainHandler.removeCallbacks(loadTimeout);
         if (webView != null) webView.stopLoading();
         toolbarNavigationActive = false;
+        signalControlsActive = false;
         loadingView.setVisibility(View.GONE);
         webView.setVisibility(View.INVISIBLE);
         errorDetail.setText(detail);
@@ -493,6 +496,19 @@ public class MainActivity extends Activity {
 
         TvKey key = TvKey.fromAndroid(event.getKeyCode());
         if (key == null) return super.dispatchKeyEvent(event);
+
+        if (signalControlsActive) {
+            int keyCode = event.getKeyCode();
+            if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_MENU) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    signalControlsActive = false;
+                    webView.evaluateJavascript("if(typeof isTvOverlayActive==='function'&&!isTvOverlayActive())toggleIframeControl({focus:false});", null);
+                    openToolbarFromCenter();
+                }
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
+        }
 
         if (event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) toggleToolbarNavigation();
@@ -603,7 +619,7 @@ public class MainActivity extends Activity {
                     "if(typeof __androidTvShowControls==='function')__androidTvShowControls(true);" +
                     "document.getElementById('player')?.classList.add('android-toolbar-open');" +
                     "var buttons=Array.from(document.querySelectorAll('.toolbar .icon-button:not([hidden])')).filter(function(button){return button.offsetWidth&&button.offsetHeight;});" +
-                    "if(!buttons.length)return;var current=document.querySelector('.toolbar .icon-button.android-focused');var index=buttons.indexOf(current);" +
+                    "if(!buttons.length)return;var index=buttons.indexOf(document.activeElement);" +
                     "index=index<0?0:(index+(" + direction + ")+buttons.length)%buttons.length;" +
                     "buttons.forEach(function(button){button.classList.remove('android-focused');});buttons[index].classList.add('android-focused');buttons[index].focus({preventScroll:true});})()";
             webView.evaluateJavascript(script, null);
@@ -612,15 +628,21 @@ public class MainActivity extends Activity {
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
                 || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || keyCode == KeyEvent.KEYCODE_BUTTON_A) {
             toolbarNavigationActive = false;
-            String script = "(function(){var button=document.querySelector('.toolbar .icon-button.android-focused');" +
+            String script = "(function(){var button=document.activeElement?.closest('.toolbar .icon-button')||document.querySelector('.toolbar .icon-button.android-focused');" +
                     "if(!button)return false;" +
                     "var id=button.id;button.click();if(typeof revealControls==='function')revealControls();" +
+                    "if(id==='iframeControlButton'&&typeof isTvOverlayActive==='function'&&!isTvOverlayActive())return 'signalControls';" +
                     "return id;})()";
             webView.evaluateJavascript(script, value -> {
                 if (destroyed || webView == null) return;
                 String id = value == null ? "" : value.replace("\"", "");
                 if (id.isEmpty() || id.equals("false")) {
                     openToolbarFromCenter();
+                    return;
+                }
+                if (id.equals("signalControls")) {
+                    signalControlsActive = true;
+                    webView.evaluateJavascript("if(typeof __androidTvCloseToolbar==='function')__androidTvCloseToolbar();", null);
                     return;
                 }
                 boolean closesToolbar = id.equals("channelsButton") || id.equals("splitButton")
@@ -631,7 +653,7 @@ public class MainActivity extends Activity {
                     toolbarNavigationActive = true;
                     webView.evaluateJavascript(
                             "if(typeof __androidTvShowControls==='function')__androidTvShowControls(true);" +
-                            "var active=document.getElementById('" + id + "');if(active)active.focus({preventScroll:true});", null);
+                            "var button=document.getElementById('" + id + "');if(button&&button.offsetWidth&&button.getAttribute('aria-expanded')!=='true')button.focus({preventScroll:true});", null);
                 }
             });
         }
@@ -705,6 +727,10 @@ public class MainActivity extends Activity {
         toolbarNavigationActive = false;
         mainHandler.removeCallbacks(loadTimeout);
         if (webView != null) {
+            if (signalControlsActive) {
+                signalControlsActive = false;
+                webView.evaluateJavascript("if(typeof isTvOverlayActive==='function'&&!isTvOverlayActive())toggleIframeControl({focus:false});", null);
+            }
             webView.evaluateJavascript("if(typeof __androidTvCloseToolbar==='function')__androidTvCloseToolbar();", null);
             webView.onPause();
         }

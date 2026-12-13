@@ -93,6 +93,7 @@ test("a timed-out source fails over once to the next source", async ({ page }) =
 
 test("player controls hide after inactivity and wake on pointer or remote input", async ({ page }, testInfo) => {
   const tv = testInfo.project.name === "tv";
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await preparePage(page, tv ? "?mode=tv" : "?mode=pc");
   await page.evaluate((android) => {
     if (android) document.body.classList.add("android-tv-app");
@@ -107,6 +108,14 @@ test("player controls hide after inactivity and wake on pointer or remote input"
   await page.clock.install({ time: clockStart });
   await page.clock.pauseAt(new Date(clockStart.getTime() + 1000));
   const toolbar = page.locator(".mundial-toolbar");
+  const wakeFromRightEdge = async () => {
+    const edge = await page.locator(".mundial-controls-edge").boundingBox();
+    const x = edge.x + edge.width - 2;
+    const y = edge.y + edge.height / 2;
+    if (testInfo.project.name === "mobile") await page.touchscreen.tap(x, y);
+    else await page.mouse.move(x, y);
+    await expect(toolbar).toBeVisible();
+  };
   if (tv) {
     await page.evaluate(() => {
       document.querySelector("#player").classList.add("android-toolbar-open");
@@ -117,9 +126,7 @@ test("player controls hide after inactivity and wake on pointer or remote input"
     await page.evaluate(() => revealControls());
     await page.clock.fastForward(3000);
     await expect(toolbar).toBeHidden();
-    const viewport = page.viewportSize();
-    if (testInfo.project.name === "mobile") await page.touchscreen.tap(100, viewport.height - 8);
-    else await page.mouse.move(100, viewport.height - 8);
+    await wakeFromRightEdge();
     await expect(page.locator("#channelsButton")).toHaveAttribute("aria-expanded", "false");
     await page.getByRole("button", { name: "Pantalla completa", exact: true }).click();
     await expect(page.locator("#player")).toHaveClass(/is-fullscreen/);
@@ -132,12 +139,10 @@ test("player controls hide after inactivity and wake on pointer or remote input"
   if (tv) {
     await page.keyboard.press("Enter");
     await expect(page.locator("#channelsButton")).toBeFocused();
-    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowDown");
     await expect(page.locator("#splitButton")).toBeFocused();
   } else {
-    const viewport = page.viewportSize();
-    if (testInfo.project.name === "mobile") await page.touchscreen.tap(100, viewport.height - 8);
-    else await page.mouse.move(110, viewport.height - 8);
+    await wakeFromRightEdge();
   }
   await expect(toolbar).toBeVisible();
   await page.getByRole("button", { name: "Opciones" }).click();
@@ -147,6 +152,39 @@ test("player controls hide after inactivity and wake on pointer or remote input"
   await expect(page.locator("#playerOptions")).toBeHidden();
   await page.clock.fastForward(3000);
   await expect(toolbar).toBeHidden();
+});
+
+test("the signal's volume receives clicks with tools visible and after they hide", async ({ page }, testInfo) => {
+  const tv = testInfo.project.name === "tv";
+  await preparePage(page, tv ? "?mode=tv" : "?mode=pc");
+  const source = "https://player-fixture.example/audio";
+  await page.route(source, (route) => route.fulfill({ contentType: "text/html", body: `<!doctype html>
+    <title>Prueba de audio</title>
+    <button id="volume" aria-pressed="false" style="position:fixed;right:12px;bottom:5px;width:44px;height:44px">Audio</button>
+    <script>document.getElementById('volume').onclick = function () {
+      this.setAttribute('aria-pressed', this.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+    }</script>` }));
+  await page.evaluate((url) => openItem({
+    sourceName: "Audio", name: "Prueba de audio", sourceKey: "audio-check", sourceUrl: url, type: "Web",
+  }, { keepFullscreen: true }), source);
+  await expect(page.locator("#playerStage iframe")).toHaveClass(/is-ready/);
+  await expect(page.locator("body")).not.toHaveClass(/is-scene-transitioning/);
+  const toolbar = page.locator(".mundial-toolbar");
+  const volume = page.frameLocator("#playerStage iframe").getByRole("button", { name: "Audio" });
+  await page.evaluate(() => revealControls());
+  await expect(toolbar).toBeVisible();
+  await volume.click();
+  await expect(volume).toHaveAttribute("aria-pressed", "true");
+  await expect(toolbar).toBeHidden();
+  await volume.click();
+  await expect(volume).toHaveAttribute("aria-pressed", "false");
+  if (tv) {
+    await page.evaluate(() => revealControls());
+    await page.getByRole("button", { name: "Opciones" }).click();
+    await page.getByRole("button", { name: "Usar controles de la señal" }).click();
+    await expect(page.locator("#playerStage iframe")).toBeFocused();
+    await expect(page.locator("#playerOptions")).toBeHidden();
+  }
 });
 
 test("all failed sources stop on a recoverable error", async ({ page }) => {

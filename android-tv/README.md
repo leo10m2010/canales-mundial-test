@@ -12,7 +12,7 @@ imágenes, colores, player y selector de canales se mantienen idénticos a la we
   omite estrellas y acciones secundarias.
 - Android activa autoplay dentro del reproductor StreamX antes de inicializar
   Clappr, sin depender de un clic sobre el iframe.
-- OK o Menu abre la barra lateral. Las cuatro flechas recorren sus herramientas,
+- OK o Menu muestra los controles del lado derecho. Las cuatro flechas recorren sus herramientas,
   OK activa la seleccionada y Back/Menu cierra el menú. Canales sigue disponible
   como la primera herramienta.
 - Fuera del menú, la barra y la ayuda desaparecen tras tres segundos sin actividad.
