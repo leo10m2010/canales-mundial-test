@@ -760,6 +760,8 @@ body.has-event-detail { overflow: hidden; }
   font-size: .83rem;
 }
 .mundial-announced-channels .mundial-secondary { min-height: 44px; padding-inline: 10px; white-space: nowrap; }
+.mundial-announced-channels .mundial-provider-badge { font-size: .62rem; }
+.announcement-availability { margin: 0 0 9px; color: var(--mundial-dim); font-size: .77rem; }
 
 .mundial-toolbar .icon-button {
   display: inline-flex;

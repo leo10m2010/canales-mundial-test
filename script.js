@@ -2490,7 +2490,8 @@ function createAgendaEventLink(event, withTeams, scorePair = []) {
 
 function createAgendaWatch(event, featured = false) {
   const servers = event.serverItems || getEventServerItems(event);
-  const station = getPregameChannels(event).values().next().value;
+  const station = !servers.length || event.statusInfo?.key === "upcoming"
+    ? getAnnouncedCatalogChannels(event).values().next().value : null;
   const label = station ? "Ver canal " + station.name : servers.length ? (featured ? "Ver partido" : "Ver transmisión")
     : event.archived ? "Solo resultado" : event.metadataOnly ? "Solo información" : "No disponible";
   const button = createElement("button", featured ? "mundial-primary agenda-feature-play" : "agenda-row-watch");
@@ -2508,10 +2509,10 @@ function createAgendaWatch(event, featured = false) {
   return button;
 }
 
-function getPregameChannels(event) {
+function getAnnouncedCatalogChannels(event) {
   const channels = new Map();
-  const start = event.sportsDate || event.parsedDate;
-  if (event.statusInfo?.key !== "upcoming" || !start || start.getTime() <= Date.now() || !event.channelOptions?.length) return channels;
+  const status = event.statusInfo || getAgendaStatus(event);
+  if (status.key === "finished" || ["SUSPENDIDO", "APLAZADO"].includes(status.label) || !event.channelOptions?.length) return channels;
   const announced = new Set(event.channelOptions.map(({ name }) => getChannelIdentity(name)).filter(Boolean));
   for (const item of getPlayableItems()) {
     const key = getChannelIdentity(item.name);
@@ -5664,8 +5665,8 @@ function openEventDetail(event, { refresh = false, trigger = document.activeElem
   detailEvent = event;
   const status = event.statusInfo || getAgendaStatus(event);
   const servers = event.serverItems || getEventServerItems(event);
-  const catalog = getPregameChannels(event);
-  const station = catalog.values().next().value;
+  const catalog = getAnnouncedCatalogChannels(event);
+  const station = !servers.length || status.key === "upcoming" ? catalog.values().next().value : null;
 
   const back = createElement("button", "mundial-secondary mundial-detail-back");
   back.type = "button";
@@ -5728,7 +5729,7 @@ function openEventDetail(event, { refresh = false, trigger = document.activeElem
   if (event.providers?.length) {
     applyEventPalette(hero, event);
     const providers = createAgendaProviders(event);
-    if (event.metadataOnly && !event.archived) providers.append(createElement("span", "mundial-provider-note", "Solo información"));
+    if (event.metadataOnly && !event.archived && !station) providers.append(createElement("span", "mundial-provider-note", "Solo información"));
     content.append(providers);
   }
   const actions = createElement("div", "bb-actions");
@@ -5749,7 +5750,7 @@ function openEventDetail(event, { refresh = false, trigger = document.activeElem
   hero.append(back, content);
   const sections = [hero];
 
-  if (servers.length > 1) {
+  if (servers.length > 1 || (servers.length && event.providers?.length > 1)) {
     const signals = createElement("section", "mundial-signals");
     signals.append(createElement("h3", "", "Señales disponibles"));
     const list = createElement("div", "mundial-signal-list");
@@ -5768,6 +5769,9 @@ function openEventDetail(event, { refresh = false, trigger = document.activeElem
   if (event.channelOptions?.length) for (const provider of [...new Set(event.channelOptions.map((option) => option.provider))]) {
     const channels = createElement("section", "mundial-signals");
     channels.append(createElement("h3", "", "Canales anunciados por " + provider));
+    if (!servers.some((signal) => signal.type === provider) && status.key !== "finished") {
+      channels.append(createElement("p", "announcement-availability", "La señal de " + provider + " no está disponible en Mundial+."));
+    }
     const list = createElement("ul", "mundial-announced-channels");
     const shown = new Set();
     for (const { name, language } of event.channelOptions.filter((option) => option.provider === provider)) {
@@ -5783,7 +5787,9 @@ function openEventDetail(event, { refresh = false, trigger = document.activeElem
         const watch = createElement("button", "mundial-secondary", "Ver canal");
         watch.type = "button";
         watch.setAttribute("aria-label", "Ver canal " + available.name);
+        watch.setAttribute("aria-description", "Señal de " + available.type);
         watch.dataset.tvFocusKey = "event-channel:" + key;
+        watch.append(createProviderBadge(available.type));
         watch.addEventListener("click", () => openAnnouncedChannel(key));
         row.append(watch);
       }

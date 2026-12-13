@@ -186,6 +186,7 @@ test("plays the announced L1 Max channel before the classic and prefers the even
   const kickoff = new Date("2026-12-13T22:00:00Z");
   const streamx = "https://streamxhd1.com";
   let kickoffReached = false;
+  let matchSignalAvailable = true;
   await page.clock.setFixedTime(new Date(kickoff.getTime() - 60 * 60_000));
   await page.route("**/live1.php?stream=**", (route) =>
     route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Canal de prueba</title>" }));
@@ -195,7 +196,7 @@ test("plays the announced L1 Max channel before the classic and prefers the even
       streamxOrigin: streamx,
       sports: [{ name: "Fútbol", leagues: [{ name: "Liga 1", events: [
         { id: "clasico-peru", title: "Alianza Lima vs Universitario", time: kickoff.toISOString(), status: kickoffReached ? "live" : "upcoming",
-          servers: kickoffReached ? [{ name: "L1 Max", url: streamx + "/live1.php?stream=clasico-prueba" }] : [] },
+          servers: kickoffReached && matchSignalAvailable ? [{ name: "L1 Max", url: streamx + "/live1.php?stream=clasico-prueba" }] : [] },
       ] }] }],
     } });
     if (path.endsWith("/streamx-channels")) return route.fulfill({ json: {
@@ -226,6 +227,12 @@ test("plays the announced L1 Max channel before the classic and prefers the even
   const liveMatch = page.locator("#agendaGrid .event-card").filter({ hasText: "Alianza Lima vs Universitario" });
   await liveMatch.getByRole("button", { name: "Ver partido" }).click();
   await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=clasico-prueba$/);
+  await page.getByRole("button", { name: "Atrás", exact: true }).click();
+  matchSignalAvailable = false;
+  await page.evaluate(() => loadStreamxSchedule({ forceRefresh: true }));
+  await liveMatch.getByRole("button", { name: "Ver canal L1 Max" }).click();
+  await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=l1max-prueba$/);
+  await expect(page.locator("#primaryPaneMatch")).toHaveAttribute("aria-hidden", "true");
 });
 
 test("unifies metadata and keeps playback inside the existing provider", async ({ page }, testInfo) => {
@@ -285,6 +292,7 @@ test("unifies metadata and keeps playback inside the existing provider", async (
   await expect(match.locator(".mundial-provider-badge")).toHaveText(["StreamX-HD", "Fútbol Libre"]);
   await match.getByRole("button", { name: "Liverpool vs Porto" }).click();
   await expect(page.getByRole("heading", { name: "Canales anunciados por Fútbol Libre" })).toBeVisible();
+  await expect(page.locator("#eventDetail").getByText("La señal de Fútbol Libre no está disponible en Mundial+.")).toBeVisible();
   await expect(page.locator("#eventDetail").getByText("ESPN 2 · Español")).toBeVisible();
   const detailSignals = page.locator("#eventDetail .mundial-signal-list");
   await expect(detailSignals.getByRole("button")).toHaveCount(2);
@@ -293,11 +301,12 @@ test("unifies metadata and keeps playback inside the existing provider", async (
   const metadata = cards.filter({ hasText: "Antofagasta vs San Luis" });
   await expect(metadata.getByText("PROGRAMADO", { exact: true })).toBeVisible();
   await expect(metadata.locator(".mundial-provider-badge")).toHaveText("Fútbol Libre");
-  await expect(metadata.getByRole("button", { name: "Solo información" })).toBeDisabled();
+  await expect(metadata.getByRole("button", { name: "Ver canal DSports Plus" })).toBeEnabled();
   await metadata.getByRole("button", { name: "Antofagasta vs San Luis" }).click();
   await expect(page.locator("#eventDetail").getByText("Fútbol Libre", { exact: true })).toBeVisible();
-  await expect(page.locator("#eventDetail").getByText("Solo información")).toBeVisible();
   await expect(page.locator("#eventDetail").getByText("DSports Plus · Español")).toBeVisible();
+  const alternative = page.locator("#eventDetail").getByRole("button", { name: "Ver canal DSports Plus" });
+  await expect(alternative.getByText("StreamX-HD", { exact: true })).toBeVisible();
   await expect(page.locator("#eventDetail").getByRole("button", { name: /Ver partido|Ver señal/ })).toHaveCount(0);
 
   const switcher = page.locator("#channelSwitcher");
