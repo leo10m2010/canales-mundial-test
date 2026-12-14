@@ -5837,6 +5837,18 @@ function openEventDetail(event, { refresh = false, trigger = document.activeElem
     actions.append(play);
   }
   actions.append(createSaveButton(event));
+  const l1MaxAnnouncements = (event.channelOptions || []).filter((option) =>
+    MundialAgendaScope.announcedChannelIdentity(option) === "l1 max:pe");
+  if (l1MaxAnnouncements.length && status.key !== "finished" && !["SUSPENDIDO", "APLAZADO"].includes(status.label)
+    && !servers.some((signal) => getChannelIdentity(signal.sourceName) === "l1 max:pe"
+      && l1MaxAnnouncements.some((option) => option.provider === signal.type))) {
+    const officialWatch = createElement("a", "mundial-secondary mundial-official-watch", "Abrir L1 MAX oficial");
+    officialWatch.href = "https://watch.l1max.com/";
+    officialWatch.target = "_blank";
+    officialWatch.rel = "noopener noreferrer";
+    officialWatch.dataset.tvFocusKey = "event-official-l1max";
+    actions.append(officialWatch);
+  }
   content.append(actions);
   hero.append(back, content);
   const sections = [hero];

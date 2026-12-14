@@ -2,6 +2,8 @@ package com.leo10m2010.canalesmundialtv;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.net.Uri;
@@ -29,6 +31,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.InputStream;
 import java.io.ByteArrayInputStream;
@@ -42,6 +45,7 @@ import java.util.Map;
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://mundialplus.netlify.app/?mode=tv";
     private static final String APP_HOST = "mundialplus.netlify.app";
+    private static final String OFFICIAL_L1MAX_URL = "https://watch.l1max.com/";
     private static final String BILLBOARD_FALLBACK_PATH = "/__android/billboard.webp";
     private static final int MAX_PLAYER_HTML_BYTES = 2 * 1024 * 1024;
     private static final long LOAD_TIMEOUT_MS = 20000;
@@ -153,6 +157,10 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView webView, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 if (!request.isForMainFrame()) return false;
+                if (request.hasGesture() && OFFICIAL_L1MAX_URL.equals(uri.toString())) {
+                    openOfficialL1Max();
+                    return true;
+                }
                 return !"https".equalsIgnoreCase(uri.getScheme())
                         || !APP_HOST.equalsIgnoreCase(uri.getHost());
             }
@@ -541,12 +549,23 @@ public class MainActivity extends Activity {
                 || keyCode == KeyEvent.KEYCODE_BUTTON_A;
     }
 
+    private void openOfficialL1Max() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(OFFICIAL_L1MAX_URL)));
+        } catch (ActivityNotFoundException exception) {
+            Toast.makeText(this, R.string.official_l1max_no_browser, Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void openToolbarFromCenter() {
         if (destroyed || webView == null) return;
         toolbarNavigationActive = true;
         String script = "(function(){var player=document.getElementById('player');" +
                 "var switcher=document.getElementById('channelSwitcher');" +
-                "if(!player||player.hidden||(switcher&&switcher.classList.contains('is-open')))return false;" +
+                "if(!player||player.hidden){var link=document.activeElement;" +
+                "return link&&link.matches('#eventDetail a[data-tv-focus-key=event-official-l1max]')&&" +
+                "link.href==='" + OFFICIAL_L1MAX_URL + "'?'open-l1max':false;}" +
+                "if(switcher&&switcher.classList.contains('is-open'))return false;" +
                 "if(typeof __androidTvShowControls==='function')__androidTvShowControls(true);" +
                 "player.classList.add('android-toolbar-open');" +
                 "var buttons=Array.from(document.querySelectorAll('.toolbar .icon-button:not([hidden])')).filter(function(button){return button.offsetWidth&&button.offsetHeight;});" +
@@ -554,7 +573,10 @@ public class MainActivity extends Activity {
                 "buttons[0].classList.add('android-focused');buttons[0].focus({preventScroll:true});return true;})()";
         webView.evaluateJavascript(script, value -> {
             if (destroyed || webView == null) return;
-            if (!"true".equals(value)) {
+            if ("\"open-l1max\"".equals(value)) {
+                toolbarNavigationActive = false;
+                openOfficialL1Max();
+            } else if (!"true".equals(value)) {
                 toolbarNavigationActive = false;
                 dispatchWebKey(TvKey.fromAndroid(KeyEvent.KEYCODE_DPAD_CENTER), true, 0);
                 dispatchWebKey(TvKey.fromAndroid(KeyEvent.KEYCODE_DPAD_CENTER), false, 0);

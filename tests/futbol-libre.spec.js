@@ -225,6 +225,15 @@ test("plays the announced L1 Max channel before the classic and prefers the even
   await match.getByRole("button", { name: "Alianza Lima vs Universitario" }).click();
   const detail = page.locator("#eventDetail");
   await expect(detail.getByText("Liga1max OP2")).toBeVisible();
+  await page.context().route("https://watch.l1max.com/", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>L1 MAX oficial</title>" }));
+  const officialWatch = detail.getByRole("link", { name: "Abrir L1 MAX oficial" });
+  await expect(officialWatch).toHaveCount(1);
+  await expect(officialWatch).toHaveAttribute("rel", "noopener noreferrer");
+  await officialWatch.focus();
+  const [officialPage] = await Promise.all([page.waitForEvent("popup"), page.keyboard.press("Enter")]);
+  await expect(officialPage).toHaveURL("https://watch.l1max.com/");
+  await officialPage.close();
   await detail.getByRole("button", { name: "Ver canal L1 Max" }).click();
   await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=l1max-prueba$/);
   await expect(page.locator("#primaryPaneMatch")).toHaveAttribute("aria-hidden", "true");
