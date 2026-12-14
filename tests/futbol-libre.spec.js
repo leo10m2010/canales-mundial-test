@@ -198,6 +198,8 @@ test("plays the announced L1 Max channel before the classic and prefers the even
   await page.clock.setFixedTime(new Date(kickoff.getTime() - 60 * 60_000));
   await page.route("**/live1.php?stream=**", (route) =>
     route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Canal de prueba</title>" }));
+  await page.route("https://approved.example/espn2", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Canal de prueba</title>" }));
   await page.route("**/.netlify/functions/**", (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/streamx-events")) return route.fulfill({ json: {
@@ -208,34 +210,38 @@ test("plays the announced L1 Max channel before the classic and prefers the even
       ] }] }],
     } });
     if (path.endsWith("/streamx-channels")) return route.fulfill({ json: {
-      streamxOrigin: streamx, channels: [{ id: "l1max-prueba", name: "L1 Max", category: "Deportes" }],
+      streamxOrigin: streamx, channels: [
+        { id: "l1max-prueba", name: "L1 Max", category: "Deportes" },
+        { id: "espn2-prueba", name: "ESPN 2", category: "Deportes" },
+        { id: "espn3-prueba", name: "ESPN 3", category: "Deportes" },
+      ],
     } });
     if (path.endsWith("/futbol-libre")) return route.fulfill({ json: { events: [
       { id: "46084", title: "Alianza Lima vs Universitario", league: "Liga 1", sport: "futbol", startsAt: kickoff.toISOString(),
-        channelOptions: [{ name: "Liga1max" }, { name: "Liga1max OP2" }] },
-    ], channels: [] } });
+        channelOptions: [{ name: "Liga1max" }, { name: "Liga1max OP2" }, { name: "ESPN 2" }] },
+    ], channels: [{ id: "espn2-alt", name: "ESPN 2", embed: { type: "embed", decodedUrl: "https://approved.example/espn2" } }] } });
     return route.fulfill({ json: {} });
   });
   await page.goto(`/?mode=${testInfo.project.name === "tv" ? "tv" : "pc"}`);
   await page.getByRole("navigation", { name: "Navegación principal" }).getByRole("button", { name: "Agenda" }).click();
   const match = page.locator("#agendaGrid .event-card").filter({ hasText: "Alianza Lima vs Universitario" });
   await expect(match).toHaveCount(1);
-  await expect(match.locator(".agenda-announced-channel")).toHaveText(/Canal anunciado.*L1 Max/);
+  await expect(match.locator(".agenda-announced-channel")).toHaveText(/Canales anunciados.*L1 Max/);
   await expect(match.getByRole("button", { name: "Ver canal L1 Max" })).toBeEnabled();
   await match.getByRole("button", { name: "Alianza Lima vs Universitario" }).click();
   const detail = page.locator("#eventDetail");
   await expect(detail.getByText("Liga1max OP2")).toBeVisible();
-  await page.context().route("https://watch.l1max.com/", (route) =>
-    route.fulfill({ contentType: "text/html", body: "<title>L1 MAX oficial</title>" }));
-  const officialWatch = detail.getByRole("link", { name: "Abrir L1 MAX oficial" });
-  await expect(officialWatch).toHaveCount(1);
-  await expect(officialWatch).toHaveAttribute("rel", "noopener noreferrer");
-  await officialWatch.focus();
-  const [officialPage] = await Promise.all([page.waitForEvent("popup"), page.keyboard.press("Enter")]);
-  await expect(officialPage).toHaveURL("https://watch.l1max.com/");
-  await officialPage.close();
+  await expect(detail.getByRole("button", { name: "Ver canal ESPN 2 · Fútbol Libre" })).toBeVisible();
+  await expect(detail.getByRole("button", { name: "Ver canal ESPN 2 · StreamX-HD" })).toBeVisible();
   await detail.getByRole("button", { name: "Ver canal L1 Max" }).click();
   await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", /stream=l1max-prueba$/);
+  await expect(page.locator("#primaryPaneMatch")).toHaveAttribute("aria-hidden", "true");
+  await page.keyboard.press("c");
+  const alternatives = page.locator("#channelSwitcher .is-event");
+  await expect(alternatives.getByRole("button")).toHaveCount(3);
+  await expect(alternatives.getByText("ESPN 3", { exact: true })).toHaveCount(0);
+  await alternatives.getByRole("button", { name: /ESPN 2.*Fútbol Libre/ }).click();
+  await expect(page.locator("#playerStage iframe")).toHaveAttribute("src", "https://approved.example/espn2");
   await expect(page.locator("#primaryPaneMatch")).toHaveAttribute("aria-hidden", "true");
   await page.getByRole("button", { name: "Atrás", exact: true }).click();
   kickoffReached = true;
@@ -311,7 +317,8 @@ test("unifies metadata and keeps playback inside the existing provider", async (
   await expect(page.getByRole("heading", { name: "Canales anunciados por Fútbol Libre" })).toBeVisible();
   await expect(page.locator("#eventDetail").getByText("La señal de Fútbol Libre no está disponible en Mundial+.")).toBeVisible();
   await expect(page.locator("#eventDetail").getByText("ESPN 2 · Español")).toBeVisible();
-  const detailSignals = page.locator("#eventDetail .mundial-signal-list");
+  const detailSignals = page.locator("#eventDetail .mundial-signals")
+    .filter({ has: page.getByRole("heading", { name: "Señales disponibles", exact: true }) });
   await expect(detailSignals.getByRole("button")).toHaveCount(2);
   await expect(page.locator("#eventDetail").getByRole("button", { name: "Ver partido" })).toBeVisible();
   await page.locator("#eventDetail").getByRole("button", { name: "Atrás" }).click();
@@ -449,7 +456,8 @@ test("switches between approved providers for the same channel and match", async
     "StreamX-HD": ["match"], "Fútbol Libre": ["match-fl"],
   });
   await cards.getByRole("button", { name: "Liverpool vs Porto" }).click();
-  const matchSignals = page.locator("#eventDetail .mundial-signal-list");
+  const matchSignals = page.locator("#eventDetail .mundial-signals")
+    .filter({ has: page.getByRole("heading", { name: "Señales disponibles", exact: true }) });
   await expect(matchSignals.getByRole("button")).toHaveCount(2);
   await matchSignals.getByRole("button", { name: /Fútbol Libre/ }).click();
   await expect(frame).toHaveAttribute("src", matchUrl);
